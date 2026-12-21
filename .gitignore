@@ -221,3 +221,35 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# --- Secrets & local config ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials*.json
+
+# --- Friend's personal data, photos & exports (keep out of Git) ---
+inbox_photos/
+processed_photos/
+private_data/
+exports/
+local_inventory/
+*.csv
+*.xlsx
+# Allow sample/template spreadsheets in templates/
+!templates/*.csv
+
+# --- Agent scratchpads & temporary artifacts ---
+.agent_tmp/
+tmp/
+logs/
+*.log
+
+# --- OS & editor clutter ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
