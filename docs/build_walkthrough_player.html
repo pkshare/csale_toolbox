@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>csale_toolbox — Interactive Narrated Walkthrough</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --accent: #eff6ff;
+      --success: #15803d;
+      --code-bg: #f1f5f9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --border: #1f2937;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --primary: #3b82f6;
+        --primary-fg: #ffffff;
+        --accent: #1e293b;
+        --success: #4ade80;
+        --code-bg: #0f172a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 36px; display: flex; flex-direction: column; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+    .header-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--primary); color: var(--primary-fg); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    h1 { margin: 6px 0 4px; font-size: 20px; }
+    h2 { margin: 4px 0 0; font-size: 17px; }
+    .muted { color: var(--muted); font-size: 13px; margin: 0; }
+    .controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select {
+      font-family: inherit; font-size: 13px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); padding: 7px 12px; cursor: pointer;
+    }
+    button:hover { background: var(--accent); }
+    button.primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); font-weight: 600; }
+    button.primary:hover { opacity: 0.92; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    .progress-track { width: 100%; height: 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); overflow: hidden; margin-top: 12px; }
+    .progress-fill { height: 100%; background: var(--primary); transition: width 0.3s ease; }
+    .pills { display: flex; gap: 6px; overflow-x: auto; margin-top: 10px; padding-bottom: 2px; }
+    .pill { white-space: nowrap; font-size: 12px; padding: 5px 10px; }
+    .pill.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .grid { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .tree-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 8px; font-size: 12px; font-weight: 600; }
+    .tree-btn {
+      width: 100%; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 6px 8px; margin-bottom: 4px; border: 1px solid transparent; background: transparent; font-size: 12px;
+    }
+    .tree-btn.just-built { background: var(--accent); border-color: var(--primary); font-weight: 600; }
+    .tree-btn.pending { opacity: 0.45; }
+    .tag-chip { font-size: 10px; padding: 2px 6px; border-radius: 5px; font-weight: 700; }
+    .tag-chip.new { background: var(--primary); color: var(--primary-fg); }
+    .tag-chip.done { color: var(--success); }
+    .private-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+    .captions { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-top: 12px; }
+    .caption-line { margin: 0 0 8px; padding: 7px 10px; border-radius: 8px; font-size: 14px; color: var(--muted); cursor: pointer; }
+    .caption-line:last-child { margin-bottom: 0; }
+    .caption-line.active { background: var(--accent); color: var(--text); border-left: 3px solid var(--primary); font-weight: 500; }
+    .concept { margin-top: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--accent); font-size: 13px; }
+    .concept strong { display: block; color: var(--primary); margin-bottom: 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+    pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin: 10px 0 0; line-height: 1.55; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tab.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .speaking-dot { font-size: 12px; color: var(--success); font-weight: 600; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="card">
+      <div class="header-top">
+        <div>
+          <span class="badge">Interactive Narrated Walkthrough</span>
+          <span class="mono muted" style="margin-left:8px;">pkshare/csale_toolbox</span>
+          <h1>How Your Clothing Resale Agent Toolbox Was Built</h1>
+          <p class="muted">Works offline in any browser! Press <strong>Play</strong> to listen and watch step-by-step, or click any chapter to explore.</p>
+        </div>
+        <span id="chapterCounter" class="mono muted" style="padding:5px 10px;border:1px solid var(--border);border-radius:8px;">Chapter 1 / 8</span>
+      </div>
+
+      <div class="controls">
+        <div class="btn-row">
+          <button id="prevBtn">← Prev</button>
+          <button id="playBtn" class="primary"><span id="playIcon">▶</span> <span id="playLabel">Play Narrated Tour</span></button>
+          <button id="nextBtn">Next →</button>
+          <button id="replayBtn">↺ Restart</button>
+        </div>
+        <div class="btn-row" style="font-size:13px;">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input id="voiceToggle" type="checkbox" checked /> Voice Narration
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;">
+            <span class="muted">Speed:</span>
+            <select id="speedSelect">
+              <option value="0.85">0.85x</option>
+              <option value="1" selected>1.0x</option>
+              <option value="1.15">1.15x</option>
+              <option value="1.3">1.3x</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="progress-track"><div id="progressBar" class="progress-fill" style="width:12.5%"></div></div>
+      <div id="chapterPills" class="pills"></div>
+    </header>
+
+    <div class="grid">
+      <aside class="card">
+        <div class="tree-header">
+          <span class="muted" style="text-transform:uppercase;letter-spacing:0.05em;">Live Toolbox Map</span>
+          <span id="builtCount" class="mono" style="color:var(--success);">0 / 15 built</span>
+        </div>
+        <div id="fileTree"></div>
+        <div class="private-box">
+          <div style="font-weight:600;margin-bottom:4px;">Private Local-Only (Git-Ignored)</div>
+          <div class="mono" style="line-height:1.7;">
+            🔒 inbox_photos/<br/>
+            🔒 processed_photos/<br/>
+            🔒 local_inventory/inventory.csv<br/>
+            🔒 exports/<br/>
+            🔒 private_data/
+          </div>
+        </div>
+      </aside>
+
+      <main style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+        <section class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div id="stepTag" style="font-size:12px;font-weight:700;color:var(--primary);text-transform:uppercase;letter-spacing:0.04em;"></div>
+              <h2 id="chapterTitle"></h2>
+            </div>
+            <span id="speakingBadge" class="speaking-dot hidden">● Narrating...</span>
+          </div>
+          <div class="captions">
+            <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">Narration Script (Click Any Line to Jump)</div>
+            <div id="captionsContainer"></div>
+          </div>
+          <div class="concept">
+            <strong>💡 Agentic AI Concept You Just Learned</strong>
+            <span id="conceptText"></span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--border);margin-bottom:10px;">
+            <div>
+              <span class="muted" style="font-weight:700;text-transform:uppercase;font-size:11px;">What Was Built: </span>
+              <span id="previewFileName" class="mono" style="font-size:12px;padding:2px 8px;border-radius:6px;background:var(--bg);border:1px solid var(--border);"></span>
+            </div>
+            <div id="fileTabs" class="tabs"></div>
+          </div>
+          <p id="whyItMatters" class="muted"></p>
+          <pre><code id="codePreview" class="mono"></code></pre>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const REPO_FILES = [
+      { path: ".gitignore", builtAt: 0 },
+      { path: "README.md", builtAt: 0 },
+      { path: "AGENTS.md", builtAt: 1 },
+      { path: ".agents/skills/closet-intake/SKILL.md", builtAt: 2 },
+      { path: ".agents/skills/platform-selector/SKILL.md", builtAt: 2 },
+      { path: ".agents/skills/photo-coach/SKILL.md", builtAt: 3 },
+      { path: ".agents/skills/pricing-helper/SKILL.md", builtAt: 3 },
+      { path: ".agents/skills/listing-writer/SKILL.md", builtAt: 4 },
+      { path: ".agents/skills/shipping-and-sales-coach/SKILL.md", builtAt: 4 },
+      { path: "templates/inventory_template.csv", builtAt: 5 },
+      { path: "templates/measurements_guide.md", builtAt: 5 },
+      { path: "templates/listing_template.md", builtAt: 5 },
+      { path: "scripts/setup_local_folders.py", builtAt: 5 },
+      { path: "scripts/prep_photos.py", builtAt: 5 },
+      { path: "docs/START_HERE.md (+2 guides)", builtAt: 6 },
+    ];
+
+    const CHAPTERS = [
+      {
+        short: "1. Big Picture",
+        tag: "Chapter 1 of 8 · Foundation & Privacy Shield",
+        title: "Separating Your Shared AI Toolbox From Her Private Closet",
+        concept: "Shared Instructions vs. Private Data: GitHub stores the shared brain (rules, skills, templates, scripts), while .gitignore acts like a one-way privacy shield so personal clothing photos, prices, and buyer info stay strictly local.",
+        lines: [
+          "Welcome! In this narrated replay, we're walking through every piece built inside pkshare slash csale_toolbox, with zero coding jargon.",
+          "Think of this project as two separate worlds. On the shared GitHub side live the AI rules, specialist skills, templates, and guides that both of you can improve together.",
+          "On the private local side—protected automatically by dot-gitignore—live her clothing photos, personal inventory sheet, and ready-to-post exports. Those never get uploaded to GitHub.",
+          "We also updated README.md to point cleanly to pkshare slash csale_toolbox, replaced raw git commands with plain-English instructions, and kept your simple 1-to-2 platform strategy (max 3 ever)."
+        ],
+        previews: [
+          {
+            label: "README.md",
+            why: "The friendly front door of the toolbox—both humans and AI agents read this first to understand the mission and the 1–2 (max 3) platform rule.",
+            code: `# csale_toolbox\nAn agent-based toolbox for selling used clothes online with as little friction as possible.\n\n## Platform Strategy (Simple First)\n* Default target: 1–2 active platforms\n* Hard cap: 3 platforms maximum (replace one rather than add a 4th)`
+          },
+          {
+            label: ".gitignore (Privacy Shield)",
+            why: "Automatically keeps photos, spreadsheets, exports, and keys private so nothing personal is ever shared on GitHub.",
+            code: `inbox_photos/\nprocessed_photos/\nprivate_data/\nexports/\nlocal_inventory/\n*.csv\n*.xlsx\n!templates/*.csv`
+          }
+        ]
+      },
+      {
+        short: "2. Core Brain",
+        tag: "Chapter 2 of 8 · Always-On Workspace Rules",
+        title: "Writing AGENTS.md — The AI's Permanent Employee Handbook",
+        concept: "Workspace Rules (AGENTS.md): Unlike a regular chatbot where you repeat instructions every chat, Antigravity automatically reads AGENTS.md at the start of every session so tone, privacy, and approval rules stick permanently.",
+        lines: [
+          "Next, we created AGENTS.md at the root of the repository—the AI's permanent Employee Handbook.",
+          "Every time you or your friend opens csale_toolbox in Antigravity, the agent automatically reads AGENTS.md before saying a single word.",
+          "Inside, we set a warm, plain-English coaching tone with zero unexplained jargon, plus an Autonomy Boundary with three clear traffic lights.",
+          "Green Light means do it automatically (prepping photo copies, drafting listings). Yellow Light means pause for her yes (platforms, final prices, buyer replies). Red Light means never do (deleting original photos or committing private data)."
+        ],
+        previews: [
+          {
+            label: "AGENTS.md (Traffic Lights)",
+            why: "Draws a crystal-clear boundary between what the agent automates and where your friend stays in control.",
+            code: `### Green Light — Do Automatically\n- Create missing private folders & inspect photos\n- Resize/rename COPIES into processed_photos/\n- Draft titles, descriptions, fee math, and exports\n\n### Yellow Light — Ask First\n- Choosing 1–2 (max 3) active platforms\n- Final asking prices & private floor prices\n- Posting live, messaging buyers, or pushing to GitHub\n\n### Red Light — Never Do\n- Never delete originals in inbox_photos/\n- Never commit personal data or buyer PII`
+          }
+        ]
+      },
+      {
+        short: "3. Skills 1–2",
+        tag: "Chapter 3 of 8 · Modular Skills (Intake & Platform Picker)",
+        title: "Teaching Antigravity to Put on 'Specialist Hats' On Demand",
+        concept: "Skills & Progressive Disclosure: Instead of cramming 15 pages into one giant prompt, Antigravity reads only each skill's 2-line description at startup and loads the full playbook ONLY when needed.",
+        lines: [
+          "Now comes one of the coolest parts of agentic AI: modular Skills inside the dot-agents slash skills folder.",
+          "Rather than stuffing every resale rule into one bloated prompt, we split the job into 6 focused Specialist Hats.",
+          "First is closet-intake: it assigns item IDs like ITEM-001, extracts only visible details without guessing, and logs everything into her private spreadsheet.",
+          "Second is platform-selector: it evaluates her actual closet mix, recommends the best 1 to 2 platforms (hard cap 3), explains why we're skipping the rest, and waits for her approval before updating README.md."
+        ],
+        previews: [
+          {
+            label: "closet-intake/SKILL.md",
+            why: "Turns photos or a rough list into a tidy private inventory sheet without guessing missing details.",
+            code: `---\nname: closet-intake\ndescription: Intake a new batch of used clothes from inbox_photos/ or a rough list.\n---\n- Assigns ITEM-001, ITEM-002...\n- Extracts only visible details (never guesses)\n- Asks at most 2–3 easy questions at a time`
+          },
+          {
+            label: "platform-selector/SKILL.md",
+            why: "Enforces your 1–2 (max 3) platform strategy based on her actual clothes.",
+            code: `---\nname: platform-selector\ndescription: Recommend the best 1–2 active platforms (hard cap 3 ever).\n---\n- Weighs brand tier, trend appeal, fees, shipping weight & effort\n- Explains which platforms we are skipping and why\n- Waits for explicit OK before updating README.md`
+          }
+        ]
+      },
+      {
+        short: "4. Skills 3–4",
+        tag: "Chapter 4 of 8 · Photo Coach & Pricing Helper",
+        title: "Coaching Photos Without Perfectionism & Real Take-Home Math",
+        concept: "Human-in-the-Loop Coaching: Great agents focus human effort ONLY where it actually moves the needle (like snapping a fabric care tag or approving a floor price).",
+        lines: [
+          "Next we built skills 3 and 4: photo-coach and pricing-helper.",
+          "Photo-coach checks each item against a simple 6-photo checklist and only asks for quick 1-minute reshoots that genuinely increase sale price, then runs our script to create clean web-sized copies.",
+          "Pricing-helper estimates Quick Sale, Sweet Spot, and Aim High prices—and shows approximate fees and net take-home cash up front.",
+          "It also spots low-dollar items of the same size to bundle together so shipping doesn't eat the profit, then pauses for her approval."
+        ],
+        previews: [
+          {
+            label: "photo-coach/SKILL.md",
+            why: "Fast, encouraging photo checks + automated copy resizing while keeping originals untouched.",
+            code: `- 6-shot check: Front, Back, Brand Tag, Care Tag, Flaws, Measurements\n- Max 1–2 quick tips taking under 60 seconds\n- Saves clean resized copies in processed_photos/ITEM-001/`
+          },
+          {
+            label: "pricing-helper/SKILL.md",
+            why: "Transparent take-home math, bundle suggestions, and private floor prices.",
+            code: `- Quick Sale / Sweet Spot (Rec) / Aim High bands\n- Shows estimated platform fees & real net payout\n- Flags under-$10 basics to bundle by size\n- Waits for approval before saving prices`
+          }
+        ]
+      },
+      {
+        short: "5. Skills 5–6",
+        tag: "Chapter 5 of 8 · Listing Writer & Sales Coach",
+        title: "Ready-to-Paste Listings & Stress-Free Buyer Offer Replies",
+        concept: "Structured Output + Guardrails: Pairing a listing skill with a [CHECK BEFORE POSTING] checklist automates 90% of the writing while preventing accidental mistakes.",
+        lines: [
+          "Skills 5 and 6 carry every item across the finish line: listing-writer and shipping-and-sales-coach.",
+          "Listing-writer builds search-friendly titles, scannable descriptions, honest flaw disclosures, and platform CSV exports inside exports.",
+          "If anything like a measurement is still missing, it puts a clear CHECK BEFORE POSTING reminder at the very top.",
+          "Shipping-and-sales-coach walks her through posting live, drafts 2 to 3 polite reply options for buyer offers using her private floor price, helps choose mailers and package weights, and reminds her to delist any cross-listed copy after a sale!"
+        ],
+        previews: [
+          {
+            label: "listing-writer/SKILL.md",
+            why: "Saves copy-paste cards and platform CSVs inside exports/ with zero invented facts.",
+            code: `- Zero invented facts: missing info goes in [CHECK BEFORE POSTING]\n- Buyer-first titles tailored to platform character limits\n- Outputs: exports/ITEM-001_listing.md + exports/listings_<platform>.csv`
+          },
+          {
+            label: "shipping-and-sales-coach/SKILL.md",
+            why: "Handles posting steps, offer counter-math, packing, and cross-list cleanup.",
+            code: `- Drafts Accept / Friendly Counter / Polite Hold Firm replies\n- Guides poly mailer vs. box & package weight rounding\n- Logs sales and reminds to remove any cross-listed duplicate`
+          }
+        ]
+      },
+      {
+        short: "6. Tools & Scripts",
+        tag: "Chapter 6 of 8 · Templates & Safe Python Scripts",
+        title: "Giving the Agent Real Tools (And Verifying Privacy Live!)",
+        concept: "AI Judgment + Deterministic Scripts: AI handles judgment and writing; small Python scripts handle boring, exact chores like resizing 40 photos in 2 seconds with zero typos.",
+        lines: [
+          "Next we added three clean blueprints in templates: blank inventory CSV headers, a flat-lay measurement cheat sheet, and a listing card template.",
+          "Then we built two beginner-proof Python scripts: setup_local_folders.py creates all five private folders without ever overwriting existing data, and prep_photos.py auto-rotates, resizes, and renames copies while leaving originals untouched.",
+          "We tested both scripts right away and checked git status to prove our privacy shield works: all five private folders existed on disk, and ZERO of them showed up in Git!"
+        ],
+        previews: [
+          {
+            label: "Live Verification Output",
+            why: "Proves both scripts run cleanly and private folders stay invisible to Git.",
+            code: `$ python3 scripts/setup_local_folders.py\n  [CREATED] inbox_photos/, processed_photos/, local_inventory/, exports/, private_data/\n  [CREATED] local_inventory/inventory.csv\n\n$ git status -s\n  M README.md | ?? .agents/ | ?? AGENTS.md | ?? scripts/ | ?? templates/\n  (ZERO private folders tracked!)`
+          }
+        ]
+      },
+      {
+        short: "7. Human Guides",
+        tag: "Chapter 7 of 8 · Zero-Jargon Docs for Day 1",
+        title: "Writing a Welcome Pack Designed for a Total Beginner",
+        concept: "Human-in-the-Loop Workspace Design: Great agent repos include friendly human guides and a copy-paste prompt menu right beside the AI instructions.",
+        lines: [
+          "Inside docs, we wrote three warm, jargon-free guides tailored specifically for your friend.",
+          "START_HERE.md is her 5-minute welcome guide covering privacy and selling her first 5 to 10 items.",
+          "DAILY_PROMPTS.md gives copy-paste prompts for every real-life moment—including syncing with GitHub in plain English.",
+          "And LEARN_AGENTIC_AI.md explains how Rules, Skills, Templates, and Scripts work together so both of you can customize the toolbox with confidence."
+        ],
+        previews: [
+          {
+            label: "docs/START_HERE.md + DAILY_PROMPTS.md",
+            why: "Removes blank-page anxiety—she can start selling in 5 minutes with zero coding.",
+            code: `1. docs/START_HERE.md        -> 5-minute welcome & privacy map\n2. docs/DAILY_PROMPTS.md     -> Copy-paste menu for every task\n3. docs/LEARN_AGENTIC_AI.md  -> How to tweak & invent new skills`
+          }
+        ]
+      },
+      {
+        short: "8. Your Turn!",
+        tag: "Chapter 8 of 8 · Becoming Agent Builders Together",
+        title: "How You Both Learn Agentic AI by Customizing This Toolbox",
+        concept: "The 4-Step Agent Builder Loop (Run → Notice → Refine → Share): Test on 5 real items, spot one small annoyance, tell Antigravity in plain English to update the skill or rule, and share it on GitHub.",
+        lines: [
+          "And that's the complete build of pkshare slash csale_toolbox!",
+          "To keep learning agentic AI together, just follow the 4-step loop: Run a workflow on 5 real clothes, Notice one small thing you want tweaked, Refine it by telling Antigravity in plain English, and Share it to GitHub.",
+          "Within two sessions, both of you will be inventing brand-new skills from scratch—like a stale-listing coach or a closet profit report. Have fun selling and building!"
+        ],
+        previews: [
+          {
+            label: "Your First Customization Prompt",
+            why: "Try this after Batch 1 to see how easy it is to upgrade an agent in plain English.",
+            code: `"Update our listing-writer skill so it always mentions 'smoke-free home'\nand 'ships next business day,' show me what you changed in plain English,\nand explain why this belongs in a skill instead of AGENTS.md!"`
+          }
+        ]
+      }
+    ];
+
+    let currentChapter = 0, currentPreviewIdx = 0, isPlaying = false, activeLineIdx = -1, fallbackTimer = null;
+    const synth = window.speechSynthesis || null;
+    const $ = id => document.getElementById(id);
+
+    function pickBestVoice() {
+      if (!synth) return null;
+      const voices = synth.getVoices() || [];
+      return voices.find(v => /en[-_]US/i.test(v.lang) && /(Google|Natural|Samantha|Aria|Jenny|Neural)/i.test(v.name))
+        || voices.find(v => /en[-_]US/i.test(v.lang))
+        || voices.find(v => /^en/i.test(v.lang))
+        || voices[0] || null;
+    }
+
+    function stopSpeech() {
+      if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+      if (synth) { try { synth.cancel(); } catch (e) {} }
+      $("speakingBadge").classList.add("hidden");
+    }
+
+    function updatePlayBtn() {
+      $("playIcon").textContent = isPlaying ? "⏸" : "▶";
+      $("playLabel").textContent = isPlaying ? "Pause Tour" : (currentChapter === 0 && activeLineIdx <= 0 ? "Play Narrated Tour" : "Resume Tour");
+    }
+
+    function renderTree() {
+      const built = REPO_FILES.filter(f => f.builtAt <= currentChapter).length;
+      $("builtCount").textContent = `${built} / ${REPO_FILES.length} built`;
+      $("fileTree").innerHTML = "";
+      REPO_FILES.forEach(file => {
+        const isNew = file.builtAt === currentChapter, isDone = file.builtAt <= currentChapter;
+        const btn = document.createElement("button");
+        btn.className = `tree-btn mono ${isNew ? "just-built" : isDone ? "" : "pending"}`;
+        btn.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${isDone ? "✓" : "○"} ${file.path}</span><span class="tag-chip ${isNew ? "new" : isDone ? "done" : ""}">${isNew ? "NEW" : isDone ? "DONE" : "NEXT"}</span>`;
+        btn.onclick = () => goToChapter(file.builtAt, isPlaying);
+        $("fileTree").appendChild(btn);
+      });
+    }
+
+    function renderPills() {
+      $("chapterPills").innerHTML = "";
+      CHAPTERS.forEach((ch, idx) => {
+        const b = document.createElement("button");
+        b.className = `pill ${idx === currentChapter ? "active" : ""}`;
+        b.textContent = ch.short;
+        b.onclick = () => goToChapter(idx, isPlaying);
+        $("chapterPills").appendChild(b);
+      });
+    }
+
+    function renderCaptions() {
+      $("captionsContainer").innerHTML = "";
+      CHAPTERS[currentChapter].lines.forEach((line, idx) => {
+        const p = document.createElement("p");
+        p.className = `caption-line ${idx === activeLineIdx ? "active" : ""}`;
+        p.textContent = line;
+        p.onclick = () => { isPlaying = true; updatePlayBtn(); speakFromLine(idx); };
+        $("captionsContainer").appendChild(p);
+      });
+    }
+
+    function renderPreview() {
+      const ch = CHAPTERS[currentChapter];
+      const p = ch.previews[currentPreviewIdx] || ch.previews[0];
+      $("previewFileName").textContent = p.label;
+      $("whyItMatters").textContent = p.why;
+      $("codePreview").textContent = p.code;
+      $("fileTabs").innerHTML = "";
+      if (ch.previews.length > 1) {
+        ch.previews.forEach((item, idx) => {
+          const t = document.createElement("button");
+          t.className = `tab ${idx === currentPreviewIdx ? "active" : ""}`;
+          t.textContent = item.label;
+          t.onclick = () => { currentPreviewIdx = idx; renderPreview(); };
+          $("fileTabs").appendChild(t);
+        });
+      }
+    }
+
+    function renderChapter() {
+      const ch = CHAPTERS[currentChapter];
+      $("chapterCounter").textContent = `Chapter ${currentChapter + 1} / ${CHAPTERS.length}`;
+      $("progressBar").style.width = `${((currentChapter + 1) / CHAPTERS.length) * 100}%`;
+      $("stepTag").textContent = ch.tag;
+      $("chapterTitle").textContent = ch.title;
+      $("conceptText").textContent = ch.concept;
+      $("prevBtn").disabled = currentChapter === 0;
+      $("nextBtn").disabled = currentChapter === CHAPTERS.length - 1;
+      renderPills(); renderTree(); renderCaptions(); renderPreview(); updatePlayBtn();
+    }
+
+    function speakFromLine(lineIdx) {
+      stopSpeech();
+      if (!isPlaying) return;
+      const ch = CHAPTERS[currentChapter];
+      if (lineIdx >= ch.lines.length) {
+        if (currentChapter < CHAPTERS.length - 1) {
+          fallbackTimer = setTimeout(() => {
+            if (!isPlaying) return;
+            currentChapter += 1; currentPreviewIdx = 0; activeLineIdx = 0;
+            renderChapter(); speakFromLine(0);
+          }, 900);
+        } else {
+          isPlaying = false; activeLineIdx = -1; renderCaptions(); updatePlayBtn();
+        }
+        return;
+      }
+      activeLineIdx = lineIdx;
+      if (ch.previews.length > 1 && lineIdx >= Math.ceil(ch.lines.length / 2)) {
+        currentPreviewIdx = 1; renderPreview();
+      }
+      renderCaptions();
+      const text = ch.lines[lineIdx], rate = parseFloat($("speedSelect").value) || 1;
+      if ($("voiceToggle").checked && synth) {
+        $("speakingBadge").classList.remove("hidden");
+        const u = new SpeechSynthesisUtterance(text);
+        const v = pickBestVoice(); if (v) u.voice = v;
+        u.rate = rate;
+        u.onend = () => { if (isPlaying) speakFromLine(lineIdx + 1); };
+        u.onerror = () => {
+          const ms = Math.max(2800, Math.round((text.split(/\s+/).length / 2.7) * 1000 / rate));
+          fallbackTimer = setTimeout(() => { if (isPlaying) speakFromLine(lineIdx + 1); }, ms);
+        };
+        synth.speak(u);
+      } else {
+        const ms = Math.max(2800, Math.round((text.split(/\s+/).length / 2.7) * 1000 / rate));
+        fallbackTimer = setTimeout(() => { if (isPlaying) speakFromLine(lineIdx + 1); }, ms);
+      }
+    }
+
+    function goToChapter(idx, autoPlay) {
+      stopSpeech();
+      currentChapter = Math.max(0, Math.min(CHAPTERS.length - 1, idx));
+      currentPreviewIdx = 0; activeLineIdx = autoPlay ? 0 : -1;
+      renderChapter();
+      if (autoPlay) speakFromLine(0);
+    }
+
+    $("playBtn").onclick = () => {
+      if (isPlaying) { isPlaying = false; stopSpeech(); updatePlayBtn(); }
+      else { isPlaying = true; updatePlayBtn(); speakFromLine(Math.max(0, activeLineIdx)); }
+    };
+    $("prevBtn").onclick = () => goToChapter(currentChapter - 1, isPlaying);
+    $("nextBtn").onclick = () => goToChapter(currentChapter + 1, isPlaying);
+    $("replayBtn").onclick = () => { isPlaying = true; goToChapter(0, true); };
+    $("voiceToggle").onchange = () => { if (isPlaying) speakFromLine(Math.max(0, activeLineIdx)); };
+    $("speedSelect").onchange = () => { if (isPlaying) speakFromLine(Math.max(0, activeLineIdx)); };
+    if (!synth) { $("voiceToggle").checked = false; $("voiceToggle").disabled = true; }
+    renderChapter();
+  </script>
+</body>
+</html>
