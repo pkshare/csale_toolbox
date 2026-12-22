@@ -28,7 +28,7 @@ Keep this page handy! You don't have to remember special commands—just copy, p
 
 ## Pricing & Finding Smart Bundles
 
-> *"Estimate Quick Sale, Sweet Spot, and Aim High prices for my unpriced items, including approximate platform fees and my net take-home payout. Flag any lower-priced pieces we should bundle together, and wait for my approval before saving prices."*
+> *"Estimate Quick Sale, Sweet Spot, and Aim High prices for my unpriced items, including approximate platform fees and my net take-home payout. Flag any lower-priced pieces I should bundle together, and wait for my approval before saving prices."*
 
 ---
 
@@ -53,14 +53,14 @@ Keep this page handy! You don't have to remember special commands—just copy, p
 
 ## Customizing Your Agents (No Coding!)
 
-> *"I want our `listing-writer` skill to always mention 'from a smoke-free home' and keep descriptions extra concise. Please update the skill, show me what you changed in plain English, and explain how it works."*
+> *"I want my `listing-writer` skill to always mention 'from a smoke-free home' and keep descriptions extra concise. Please update the skill, show me what you changed in plain English, and explain how it works."*
 
 ---
 
-## Syncing Toolbox Improvements With GitHub (Zero Jargon)
+## Backing Up & Syncing Your Toolbox With GitHub (Zero Jargon)
 
-**To get new improvements your friend made:**
+**To pull the latest toolbox updates from GitHub:**
 > *"Please check GitHub and pull the latest toolbox updates for me, and summarize in plain English what's new."*
 
-**To share an agent improvement you made:**
-> *"Please save our improved agent skills/docs back to GitHub so we both have them—first double-check and confirm that none of my private photos or inventory files are included."*
+**To save an agent improvement you made:**
+> *"Please save my improved agent skills/docs back to GitHub—first double-check and confirm that none of my private photos or inventory files are included."*

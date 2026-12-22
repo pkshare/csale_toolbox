@@ -5,7 +5,7 @@ description: Intake a new batch of used clothes from photos in inbox_photos/ or 
 
 # Closet Intake Skill
 
-Use this skill whenever the seller is starting a fresh batch of clothes—whether she dropped photos into `inbox_photos/` or typed/dictated a rough list in chat.
+Use this skill whenever the user is starting a fresh batch of clothes—whether from photos dropped into `inbox_photos/` or a rough list typed/dictated in chat.
 
 ## Step 1: Make Sure Private Local Folders Are Ready
 
@@ -14,15 +14,15 @@ Use this skill whenever the seller is starting a fresh batch of clothes—whethe
    ```bash
    python3 scripts/setup_local_folders.py
    ```
-   Never overwrite an existing `local_inventory/inventory.csv`.
+   *(If Python is not installed on the user's computer, create those folders directly and copy `templates/inventory_template.csv` to `local_inventory/inventory.csv` without ever overwriting an existing tracker.)*
 
 ## Step 2: Gather & Group the Batch
 
-- **If she dropped photos in `inbox_photos/`:**
+- **If photos were dropped into `inbox_photos/`:**
   - List the files (and any subfolders). If photos are grouped in subfolders (e.g., `inbox_photos/blue_jacket/`), treat each subfolder as one item.
-  - If loose photos are mixed together in `inbox_photos/`, inspect them and propose how they group into individual garments (ask her to confirm if two shots might be different items).
-- **If she pasted or dictated a list instead of photos:**
-  - Work straight from her notes! Don't make her take photos before doing a quick closet overview and platform recommendation.
+  - If loose photos are mixed together in `inbox_photos/`, inspect them and propose how they group into individual garments (ask the user to confirm if two shots might be different items).
+- **If a rough list was pasted or dictated instead of photos:**
+  - Work straight from those notes! Don't require photos before doing a quick closet overview and platform recommendation.
 
 ## Step 3: Extract What's Clearly Visible (Never Guess!)
 
@@ -48,5 +48,5 @@ For each item, assign the next sequential ID (`ITEM-001`, `ITEM-002`, etc.) and 
 Present a clean, easy-to-scan table of the batch (ID, Item, Size, Condition, Quick Question if needed).
 - Ask at most **2–3 quick clarifying questions** at a time (e.g., *"Quick check on ITEM-002: is that tiny spot near the cuff lint or a faint stain?"*).
 - Suggest the next step:
-  - **If `README.md` still shows `*TBD by agent*` for active platforms:** Recommend running **`platform-selector`** next so we lock in her best 1–2 platforms before writing listings.
+  - **If `README.md` still shows `*TBD by agent*` for active platforms:** Recommend running **`platform-selector`** next to lock in the best 1–2 platforms before writing listings.
   - **If platforms are already chosen:** Recommend **`photo-coach`** (if photos need review/resizing) or **`pricing-helper`** (if photos are ready).

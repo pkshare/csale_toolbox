@@ -230,7 +230,7 @@ __marimo__/
 secrets/
 credentials*.json
 
-# --- Friend's personal data, photos & exports (keep out of Git) ---
+# --- Personal data, photos & exports (keep out of Git) ---
 inbox_photos/
 processed_photos/
 private_data/
