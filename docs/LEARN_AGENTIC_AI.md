@@ -34,18 +34,18 @@ AI models are wonderful at judgment, writing, and coaching—but tiny Python scr
 
 ## How to Become an Agent Builder (In 4 Simple Steps)
 
-You don't need to write a single line of code to design and upgrade agents. Just follow this loop every time you work on a batch of clothes:
+You don't need to write a single line of code to design and upgrade your own agents. Just follow this loop every time you work on a batch of clothes:
 
 1. **Run:** Use a skill on 3–5 real items.
 2. **Notice:** Spot one small friction point (e.g., *"It forgot to mention my dog-friendly home"* or *"I wish it gave me 3 title choices instead of 1"*).
 3. **Refine in Plain English:** Tell Antigravity:
    - *"Update `AGENTS.md` so you always..."* (if it applies to **everything**), OR
    - *"Update `.agents/skills/listing-writer/SKILL.md` so you always..."* (if it applies to **one job**).
-4. **Share:** Ask Antigravity to save the improvement to GitHub so both of you benefit!
+4. **Save:** Ask Antigravity to save your improvement to GitHub so your toolbox keeps getting smarter every session!
 
 ---
 
-## Fun "Level 2" Skills You Can Invent Together Later
+## Fun "Level 2" Skills You Can Invent Next
 
 Once you've sold your first batch, try asking Antigravity to help you build a brand-new skill from scratch! Here are 3 fun ideas:
 

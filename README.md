@@ -4,7 +4,7 @@ An agent-based toolbox for selling used clothes online with as little friction a
 
 The agents are set up to handle two roles:
 1. **Do the work where they can** — inspect photos, pick the right selling platforms, extract item details, resize and organize photo copies, write titles and descriptions, estimate pricing bands, and generate ready-to-paste or CSV-ready listings.
-2. **Coach and guide the rest** — walk the seller through photography tips, measurements, shipping, pricing trade-offs, buyer offers, and platform posting steps whenever a human hand is needed.
+2. **Coach and guide the rest** — walk you through photography tips, measurements, shipping, pricing trade-offs, buyer offers, and platform posting steps whenever a human hand is needed.
 
 ---
 

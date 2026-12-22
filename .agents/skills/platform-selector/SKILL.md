@@ -1,11 +1,11 @@
 ---
 name: platform-selector
-description: Evaluate the seller's clothing mix and recommend the best 1–2 active resale platforms (strict hard cap of 3 ever). Explains trade-offs in plain English, waits for approval, updates the Active Platform Slots table in README.md, and routes items in local_inventory/inventory.csv.
+description: Evaluate your clothing mix and recommend the best 1–2 active resale platforms (strict hard cap of 3 ever). Explains trade-offs in plain English, waits for approval, updates the Active Platform Slots table in README.md, and routes items in local_inventory/inventory.csv.
 ---
 
 # Platform Selector & Router Skill
 
-Use this skill after the first intake batch (or whenever the seller asks which apps/websites to sell on, or wants to revisit her platform mix).
+Use this skill after the first intake batch (or whenever the user asks which apps/websites to sell on, or wants to revisit the active platform mix).
 
 ## Non-Negotiable Strategy Rules
 
@@ -16,12 +16,12 @@ Use this skill after the first intake batch (or whenever the seller asks which a
 
 ## Step 1: Analyze the Closet Mix
 
-Read `local_inventory/inventory.csv` (or summarize the seller's rough closet description) across 6 dimensions:
+Read `local_inventory/inventory.csv` (or summarize the user's rough closet description) across 6 dimensions:
 1. **Brand & Value Tier:** Everyday mall brands vs. mid-tier contemporary (e.g., Madewell, Everlane, Lululemon, Patagonia) vs. designer/vintage.
 2. **Style & Trend Appeal:** Classic/workwear, streetwear/Y2K/vintage, athletic/outdoor, or casual basics.
 3. **Condition & Price Range:** Under $20 basics (better bundled!) vs. $25–$80 sweet spot vs. $100+ statement items.
 4. **Shipping Weight:** Lightweight tops/dresses vs. heavy coats, boots, or denim bundles.
-5. **Seller Effort Preference:** Ask 1 quick question if unknown: *"Do you prefer the absolute easiest shipping (one flat-rate label, zero weighing) or maximizing payout even if you weigh packages on a kitchen scale?"*
+5. **Effort Preference:** Ask 1 quick question if unknown: *"Do you prefer the absolute easiest shipping (one flat-rate label, zero weighing) or maximizing payout even if you weigh packages on a kitchen scale?"*
 6. **Location / Region:** Confirm country/region (default US unless told otherwise) so platform choices match local availability.
 
 ## Step 2: Score the Candidate Pool
@@ -29,7 +29,7 @@ Read `local_inventory/inventory.csv` (or summarize the seller's rough closet des
 Evaluate realistic options (do not pitch obscure apps unless uniquely suited):
 - **Poshmark** — Easiest shipping (flat-rate label up to 5 lbs), great for women's mid-tier/contemporary/activewear and bundles; higher flat fee (~20% over $15), rewards occasional sharing/offers.
 - **eBay** — Huge search-driven buyer base, great for specific brands, menswear, shoes, outdoor gear, vintage, and higher-ticket items; lower fees (~13–15%), requires weighing packages for accurate shipping.
-- **Depop** — Strong for trendy, Y2K, vintage, streetwear, and Gen-Z/younger aesthetics; lightweight checkout, strong styling/aesthetic photo expectations.
+- **Depop** — Strong for trendy, Y2K, vintage, streetwear, and younger aesthetics; lightweight checkout, strong styling/aesthetic photo expectations.
 - **Mercari** — Good general-purpose backup for casual basics, quick-turn household/apparel mixes, and lightweight items with straightforward shipping tiers.
 - **Vinted** — Strong in Europe/UK and solid for lower-priced everyday staples where buyers pay shipping/protection fees.
 - **Facebook Marketplace / Local Buy-Sell** — Ideal **Overflow (Slot 3)** ONLY for bulky coats, boots, or big same-size closet lots where shipping isn't worth it.
@@ -50,7 +50,7 @@ Also include 2–3 short bullets on **which platforms we are skipping and why** 
 
 ## Step 4: Apply After Explicit Approval
 
-Once the seller approves:
+Once the user approves:
 1. Update the **Active Platform Slots** table in `README.md` with the approved platforms, best-fit notes, and `Active` status.
 2. Fill in `assigned_platform` (and `cross_list_platform` only where truly worthwhile) for each item in `local_inventory/inventory.csv`.
-3. Remind her that updating `README.md` is a shared toolbox improvement you can save to GitHub whenever she's ready (while `inventory.csv` stays private).
+3. Mention that updating `README.md` can be saved to GitHub whenever the user is ready (while `inventory.csv` always stays private).
