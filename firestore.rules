@@ -1,0 +1,224 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection closetSettings (ID: {ownerId} == auth UID):
+//     ownerId: string (required, immutable, <= 128)
+//     displayName: string (optional, <= 80)
+//     primaryPlatform, secondaryPlatform, overflowPlatform: string (optional, <= 40)
+//     shippingPreference: string (optional, 'easiest_flat_rate' | 'max_payout_weigh')
+//     homeNote: string (optional, <= 240)
+//     lastTab: string (optional, 'closet' | 'platforms' | 'prompts' | 'offers' | 'guide')
+//     lastItemId: string (optional, <= 128)
+//     checklistDone: list (optional, <= 20 items, allowlisted onboarding step IDs)
+//     updatedAt: string (required, <= 40)
+// - Collection closetItems (ID: {itemId}):
+//     ownerId: string (required, immutable, <= 128)
+//     itemCode: string (required, <= 24)
+//     status: string (required, 'intake_draft' | 'photos_ready' | 'priced' | 'listing_ready' | 'listed' | 'sold')
+//     brand, category: string (optional, <= 80)
+//     size, assignedPlatform, crossListPlatform, packageType: string (optional, <= 40)
+//     color: string (optional, <= 60)
+//     material: string (optional, <= 120)
+//     condition: string (optional, 'NWT' | 'NWOT' | 'EUC' | 'GUC' | 'Fair')
+//     flawsNoted, measurements, tagsDraft: string (optional, <= 400)
+//     titleDraft: string (optional, <= 140)
+//     descriptionDraft: string (optional, <= 4000)
+//     notes: string (optional, <= 1000)
+//     quickPrice, targetPrice, aimHighPrice, floorPrice, soldPrice: number (optional, 0..100000)
+//     estWeightOz: number (optional, 0..5000)
+//     photoChecks: list (optional, <= 10 items, allowlisted photo check IDs)
+//     photoThumbnails: list (optional, <= 4 items, each 'data:image/' string 11..200000 chars)
+//     createdAt: string (required, immutable, <= 40)
+//     updatedAt: string (required, <= 40)
+//
+// Access Matrix:
+// - closetSettings/{ownerId}:
+//     get: owner only (request.auth.uid == ownerId)
+//     list: denied
+//     create: owner only, ownerId == request.auth.uid, isValidClosetSettings
+//     update: owner only, ownerId immutable, isValidClosetSettings
+//     delete: owner only
+// - closetItems/{itemId}:
+//     get, list: owner only (resource.data.ownerId == request.auth.uid)
+//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid), isValidClosetItem
+//     update: owner only (resource.data.ownerId == request.auth.uid), ownerId & createdAt immutable, isValidClosetItem
+//     delete: owner only (resource.data.ownerId == request.auth.uid)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNonNegativeNumber(data, key, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= 0 && data[key] <= maxVal);
+    }
+
+    function isValidPhotoChecks(checks) {
+      return checks is list
+        && checks.size() <= 10
+        && checks.hasOnly(['front', 'back', 'brand_tag', 'care_tag', 'flaws', 'measurements']);
+    }
+
+    function isValidChecklistDone(done) {
+      return done is list
+        && done.size() <= 20
+        && done.hasOnly([
+          'platforms_picked',
+          'home_note_set',
+          'first_item_added',
+          'first_item_priced',
+          'first_item_listed',
+          'first_sale_recorded',
+          'guide_completed',
+          'ai_key_checked'
+        ]);
+    }
+
+    function isValidThumbnail(thumb) {
+      return thumb is string
+        && thumb.size() >= 11
+        && thumb.size() <= 200000
+        && thumb[0:11] == 'data:image/';
+    }
+
+    function isValidThumbnails(thumbs) {
+      return thumbs is list
+        && thumbs.size() <= 4
+        && (thumbs.size() < 1 || isValidThumbnail(thumbs[0]))
+        && (thumbs.size() < 2 || isValidThumbnail(thumbs[1]))
+        && (thumbs.size() < 3 || isValidThumbnail(thumbs[2]))
+        && (thumbs.size() < 4 || isValidThumbnail(thumbs[3]));
+    }
+
+    function isValidClosetSettings(data) {
+      return data.keys().hasAll(['ownerId', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'primaryPlatform',
+          'secondaryPlatform',
+          'overflowPlatform',
+          'shippingPreference',
+          'homeNote',
+          'lastTab',
+          'lastItemId',
+          'checklistDone',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 40
+        && isOptionalString(data, 'displayName', 80)
+        && isOptionalString(data, 'primaryPlatform', 40)
+        && isOptionalString(data, 'secondaryPlatform', 40)
+        && isOptionalString(data, 'overflowPlatform', 40)
+        && (!('shippingPreference' in data) || data.shippingPreference in ['easiest_flat_rate', 'max_payout_weigh'])
+        && isOptionalString(data, 'homeNote', 240)
+        && (!('lastTab' in data) || data.lastTab in ['closet', 'platforms', 'prompts', 'offers', 'guide'])
+        && isOptionalString(data, 'lastItemId', 128)
+        && (!('checklistDone' in data) || isValidChecklistDone(data.checklistDone));
+    }
+
+    function isValidClosetItem(data) {
+      return data.keys().hasAll(['ownerId', 'itemCode', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'itemCode',
+          'status',
+          'brand',
+          'category',
+          'size',
+          'color',
+          'material',
+          'condition',
+          'flawsNoted',
+          'measurements',
+          'assignedPlatform',
+          'crossListPlatform',
+          'quickPrice',
+          'targetPrice',
+          'aimHighPrice',
+          'floorPrice',
+          'soldPrice',
+          'titleDraft',
+          'descriptionDraft',
+          'tagsDraft',
+          'packageType',
+          'estWeightOz',
+          'photoChecks',
+          'photoThumbnails',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.itemCode is string && data.itemCode.size() > 0 && data.itemCode.size() <= 24
+        && data.status in ['intake_draft', 'photos_ready', 'priced', 'listing_ready', 'listed', 'sold']
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 40
+        && isOptionalString(data, 'brand', 80)
+        && isOptionalString(data, 'category', 80)
+        && isOptionalString(data, 'size', 40)
+        && isOptionalString(data, 'color', 60)
+        && isOptionalString(data, 'material', 120)
+        && (!('condition' in data) || data.condition in ['NWT', 'NWOT', 'EUC', 'GUC', 'Fair'])
+        && isOptionalString(data, 'flawsNoted', 400)
+        && isOptionalString(data, 'measurements', 400)
+        && isOptionalString(data, 'assignedPlatform', 40)
+        && isOptionalString(data, 'crossListPlatform', 40)
+        && isOptionalNonNegativeNumber(data, 'quickPrice', 100000)
+        && isOptionalNonNegativeNumber(data, 'targetPrice', 100000)
+        && isOptionalNonNegativeNumber(data, 'aimHighPrice', 100000)
+        && isOptionalNonNegativeNumber(data, 'floorPrice', 100000)
+        && isOptionalNonNegativeNumber(data, 'soldPrice', 100000)
+        && isOptionalString(data, 'titleDraft', 140)
+        && isOptionalString(data, 'descriptionDraft', 4000)
+        && isOptionalString(data, 'tagsDraft', 400)
+        && isOptionalString(data, 'packageType', 40)
+        && isOptionalNonNegativeNumber(data, 'estWeightOz', 5000)
+        && (!('photoChecks' in data) || isValidPhotoChecks(data.photoChecks))
+        && (!('photoThumbnails' in data) || isValidThumbnails(data.photoThumbnails))
+        && isOptionalString(data, 'notes', 1000);
+    }
+
+    match /closetSettings/{ownerId} {
+      allow get: if isOwner(ownerId);
+      allow list: if false;
+      allow create: if isOwner(ownerId)
+        && request.resource.data.ownerId == ownerId
+        && isValidClosetSettings(request.resource.data);
+      allow update: if isOwner(ownerId)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidClosetSettings(request.resource.data);
+      allow delete: if isOwner(ownerId);
+    }
+
+    match /closetItems/{itemId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidClosetItem(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidClosetItem(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

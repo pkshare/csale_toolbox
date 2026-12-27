@@ -1,0 +1,259 @@
+{
+  "entities": {
+    "ClosetSettings": {
+      "title": "Closet Settings",
+      "description": "Per-user closet preferences, active 1-2 (max 3) selling platforms, and saved resume state across PC and iPhone.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the closet owner",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional friendly first name for greetings",
+          "maxLength": 80
+        },
+        "primaryPlatform": {
+          "type": "string",
+          "description": "Slot 1 primary selling platform",
+          "maxLength": 40
+        },
+        "secondaryPlatform": {
+          "type": "string",
+          "description": "Slot 2 optional secondary selling platform",
+          "maxLength": 40
+        },
+        "overflowPlatform": {
+          "type": "string",
+          "description": "Slot 3 optional overflow selling platform (hard cap 3)",
+          "maxLength": 40
+        },
+        "shippingPreference": {
+          "type": "string",
+          "description": "easiest_flat_rate or max_payout_weigh",
+          "enum": ["easiest_flat_rate", "max_payout_weigh"],
+          "maxLength": 40
+        },
+        "homeNote": {
+          "type": "string",
+          "description": "Confirmed default listing footer (e.g. smoke-free home, ships next day)",
+          "maxLength": 240
+        },
+        "lastTab": {
+          "type": "string",
+          "description": "Last active workspace tab for seamless start/stop resume (keeps guide for backward compatibility)",
+          "enum": ["closet", "platforms", "prompts", "offers", "guide"],
+          "maxLength": 40
+        },
+        "lastItemId": {
+          "type": "string",
+          "description": "Last viewed item ID for instant resume",
+          "maxLength": 128
+        },
+        "checklistDone": {
+          "type": "array",
+          "description": "Completed onboarding step IDs",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 40,
+            "enum": [
+              "platforms_picked",
+              "home_note_set",
+              "first_item_added",
+              "first_item_priced",
+              "first_item_listed",
+              "first_sale_recorded",
+              "guide_completed",
+              "ai_key_checked"
+            ]
+          }
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "updatedAt"]
+    },
+    "ClosetItem": {
+      "title": "Closet Item",
+      "description": "A single clothing item or bundle tracked from intake through sold, synced between PC and iPhone.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the item owner",
+          "maxLength": 128
+        },
+        "itemCode": {
+          "type": "string",
+          "description": "Friendly item code such as ITEM-001",
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "description": "intake_draft | photos_ready | priced | listing_ready | listed | sold",
+          "enum": ["intake_draft", "photos_ready", "priced", "listing_ready", "listed", "sold"],
+          "maxLength": 32
+        },
+        "brand": {
+          "type": "string",
+          "description": "Brand name",
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "description": "Garment type (e.g. Sweater, Jeans, Dress)",
+          "maxLength": 80
+        },
+        "size": {
+          "type": "string",
+          "description": "Tag size",
+          "maxLength": 40
+        },
+        "color": {
+          "type": "string",
+          "description": "Primary color or pattern",
+          "maxLength": 60
+        },
+        "material": {
+          "type": "string",
+          "description": "Confirmed fabric content from care tag",
+          "maxLength": 120
+        },
+        "condition": {
+          "type": "string",
+          "description": "NWT | NWOT | EUC | GUC | Fair",
+          "enum": ["NWT", "NWOT", "EUC", "GUC", "Fair"],
+          "maxLength": 24
+        },
+        "flawsNoted": {
+          "type": "string",
+          "description": "Honest description of any flaws or wear",
+          "maxLength": 400
+        },
+        "measurements": {
+          "type": "string",
+          "description": "Flat-lay measurements",
+          "maxLength": 400
+        },
+        "assignedPlatform": {
+          "type": "string",
+          "description": "Primary assigned active platform",
+          "maxLength": 40
+        },
+        "crossListPlatform": {
+          "type": "string",
+          "description": "Optional secondary cross-list platform",
+          "maxLength": 40
+        },
+        "quickPrice": {
+          "type": "number",
+          "description": "Quick sale price estimate",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "targetPrice": {
+          "type": "number",
+          "description": "Approved asking price",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "aimHighPrice": {
+          "type": "number",
+          "description": "Aim high anchor price",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "floorPrice": {
+          "type": "number",
+          "description": "Private minimum acceptable offer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "soldPrice": {
+          "type": "number",
+          "description": "Final sold price",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "titleDraft": {
+          "type": "string",
+          "description": "Ready-to-paste listing title (max 80 chars recommended)",
+          "maxLength": 140
+        },
+        "descriptionDraft": {
+          "type": "string",
+          "description": "Ready-to-paste listing description",
+          "maxLength": 4000
+        },
+        "tagsDraft": {
+          "type": "string",
+          "description": "Comma-separated keywords or hashtags",
+          "maxLength": 400
+        },
+        "packageType": {
+          "type": "string",
+          "description": "Poly Mailer or Cardboard Box",
+          "maxLength": 40
+        },
+        "estWeightOz": {
+          "type": "number",
+          "description": "Estimated packaged shipping weight in ounces",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "photoChecks": {
+          "type": "array",
+          "description": "Completed photo checklist item IDs",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": ["front", "back", "brand_tag", "care_tag", "flaws", "measurements"]
+          }
+        },
+        "photoThumbnails": {
+          "type": "array",
+          "description": "Up to 4 compressed JPEG data URLs (180 KB client target, 200 KB server ceiling each) for cross-device reference",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 200000
+          }
+        },
+        "notes": {
+          "type": "string",
+          "description": "Personal notes or bundle ideas",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO creation timestamp",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO last updated timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "itemCode", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/closetSettings/{ownerId}": {
+      "schema": "ClosetSettings",
+      "description": "Each signed-in user's private platform slots, preferences, and resume state."
+    },
+    "/closetItems/{itemId}": {
+      "schema": "ClosetItem",
+      "description": "Each signed-in user's private clothing items synced between PC and iPhone."
+    }
+  }
+}
