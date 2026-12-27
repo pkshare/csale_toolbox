@@ -3,6 +3,7 @@ import {
   CHECKLIST_STEP_IDS,
   MAX_PHOTOS,
   PHOTO_CHECK_IDS,
+  PHOTO_SLOTS,
   PHOTO_SLOT_FIELDS,
   VALID_CONDITIONS,
   VALID_STATUSES,
@@ -15,8 +16,8 @@ import {
   type WorkspaceTab,
 } from '../types';
 
-export const MAX_THUMBNAIL_BYTES = 140_000;
-export const MAX_TOTAL_THUMBNAILS_BYTES = 560_000;
+export const MAX_THUMBNAIL_BYTES = 185_000;
+export const MAX_TOTAL_THUMBNAILS_BYTES = 740_000;
 
 export function getPhotoSlots(
   item: Partial<
@@ -370,8 +371,8 @@ export function validateThumbnailsBudget(thumbs: readonly string[]): { ok: boole
 
 export async function compressImageToDataUrl(
   file: File,
-  maxDim = 500,
-  quality = 0.72
+  maxDim = 1080,
+  quality = 0.8
 ): Promise<string> {
   const isHeic =
     /heic|heif/i.test(file.type || '') || /\.(heic|heif)$/i.test(file.name || '');
@@ -409,11 +410,13 @@ export async function compressImageToDataUrl(
     }
 
     const pass1Qualities = Array.from(
-      new Set([quality, 0.72, 0.62, 0.52, 0.44].filter((q) => q <= quality && q > 0))
+      new Set([quality, 0.8, 0.72, 0.64, 0.56].filter((q) => q <= quality && q > 0))
     );
     const passes: Array<{ dim: number; qualities: number[] }> = [
-      { dim: maxDim, qualities: pass1Qualities.length ? pass1Qualities : [0.72, 0.62, 0.52, 0.44] },
-      { dim: Math.min(380, maxDim), qualities: [0.62, 0.5, 0.4] },
+      { dim: maxDim, qualities: pass1Qualities.length ? pass1Qualities : [0.8, 0.72, 0.64, 0.56] },
+      { dim: Math.min(860, maxDim), qualities: [0.76, 0.66, 0.56, 0.48] },
+      { dim: Math.min(640, maxDim), qualities: [0.7, 0.58, 0.48] },
+      { dim: Math.min(480, maxDim), qualities: [0.62, 0.5, 0.4] },
     ];
 
     for (const pass of passes) {
@@ -436,13 +439,167 @@ export async function compressImageToDataUrl(
     }
 
     throw new Error(
-      'This photo is too detailed to fit our fast cross-device thumbnail limit. Try a simpler shot or crop closer to the garment.'
+      'This photo is too detailed to fit our fast cross-device sync limit. Try a simpler shot or crop closer to the garment.'
     );
   } finally {
     URL.revokeObjectURL(objectUrl);
     canvas.width = 0;
     canvas.height = 0;
   }
+}
+
+export function getPlatformCreateUrl(platform: string): string {
+  const p = (platform || '').trim().toLowerCase();
+  if (p.includes('poshmark')) return 'https://poshmark.com/create-listing';
+  if (p.includes('ebay')) return 'https://www.ebay.com/sl/sell';
+  if (p.includes('depop')) return 'https://www.depop.com/products/create/';
+  if (p.includes('mercari')) return 'https://www.mercari.com/sell/';
+  if (p.includes('vinted')) return 'https://www.vinted.com/items/new';
+  if (p.includes('facebook')) return 'https://www.facebook.com/marketplace/create/item';
+  return '';
+}
+
+export function buildPhotoFilename(itemCode: string, slotIndex: 0 | 1 | 2 | 3): string {
+  const slot = PHOTO_SLOTS[slotIndex];
+  const safeCode = (itemCode || 'ITEM').replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeRole = slot.role
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return `${safeCode}_${slot.number}_${safeRole}.jpg`;
+}
+
+export function dataUrlToImageFile(dataUrl: string, filename: string): File | null {
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl);
+  if (!match) return null;
+  try {
+    const mime = match[1];
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], filename, { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+export function canShareImageFiles(): boolean {
+  if (
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function' ||
+    typeof File === 'undefined'
+  ) {
+    return false;
+  }
+  try {
+    const probe = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'probe.jpg', {
+      type: 'image/jpeg',
+    });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
+export function getFilledPhotoEntries(
+  item: Pick<ClosetItem, 'itemCode' | 'photoSlot0' | 'photoSlot1' | 'photoSlot2' | 'photoSlot3' | 'photoThumbnails'>
+): Array<{ slotIndex: 0 | 1 | 2 | 3; label: string; dataUrl: string; filename: string }> {
+  const slots = getPhotoSlots(item);
+  const entries: Array<{ slotIndex: 0 | 1 | 2 | 3; label: string; dataUrl: string; filename: string }> = [];
+  for (const slot of PHOTO_SLOTS) {
+    const dataUrl = slots[slot.index];
+    if (!dataUrl) continue;
+    entries.push({
+      slotIndex: slot.index,
+      label: slot.shortLabel,
+      dataUrl,
+      filename: buildPhotoFilename(item.itemCode, slot.index),
+    });
+  }
+  return entries;
+}
+
+export function downloadSinglePhoto(dataUrl: string, filename: string): boolean {
+  const file = dataUrlToImageFile(dataUrl, filename);
+  if (!file || typeof document === 'undefined') return false;
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1500);
+  return true;
+}
+
+export async function downloadAllItemPhotos(
+  item: Pick<ClosetItem, 'itemCode' | 'photoSlot0' | 'photoSlot1' | 'photoSlot2' | 'photoSlot3' | 'photoThumbnails'>
+): Promise<number> {
+  const entries = getFilledPhotoEntries(item);
+  let count = 0;
+  for (let i = 0; i < entries.length; i += 1) {
+    if (downloadSinglePhoto(entries[i].dataUrl, entries[i].filename)) {
+      count += 1;
+    }
+    if (i < entries.length - 1) {
+      // Stagger downloads by 260ms so Chrome/Edge/Safari don't silently drop files 2–4
+      await new Promise((resolve) => window.setTimeout(resolve, 260));
+    }
+  }
+  return count;
+}
+
+export async function shareItemPhotos(
+  item: Pick<ClosetItem, 'itemCode' | 'photoSlot0' | 'photoSlot1' | 'photoSlot2' | 'photoSlot3' | 'photoThumbnails'>
+): Promise<{ ok: boolean; cancelled?: boolean; message: string }> {
+  const entries = getFilledPhotoEntries(item);
+  if (entries.length === 0) {
+    return { ok: false, message: 'Add at least one photo on Step 1 first.' };
+  }
+
+  const files = entries
+    .map((entry) => dataUrlToImageFile(entry.dataUrl, entry.filename))
+    .filter((f): f is File => f !== null);
+
+  if (!files.length) {
+    return { ok: false, message: 'Could not prepare those photos for sharing.' };
+  }
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files })
+  ) {
+    try {
+      await navigator.share({
+        files,
+        title: `${item.itemCode} Photos`,
+      });
+      return {
+        ok: true,
+        message: `Shared ${files.length} photo${files.length === 1 ? '' : 's'}!`,
+      };
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return { ok: false, cancelled: true, message: '' };
+      }
+      return {
+        ok: false,
+        message: 'Could not open the Share menu — tap Download on any photo below instead.',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    message: 'Your browser does not support multi-photo sharing — use Download Photos instead.',
+  };
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {
