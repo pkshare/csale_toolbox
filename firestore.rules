@@ -27,7 +27,8 @@ rules_version = '2';
 //     quickPrice, targetPrice, aimHighPrice, floorPrice, soldPrice: number (optional, 0..100000)
 //     estWeightOz: number (optional, 0..5000)
 //     photoChecks: list (optional, <= 10 items, allowlisted photo check IDs)
-//     photoThumbnails: list (optional, <= 4 items, each 'data:image/' string 11..200000 chars)
+//     photoThumbnails: list (optional legacy, <= 4 items, each '' or 'data:image/' string 11..200000 chars)
+//     photoSlot0, photoSlot1, photoSlot2, photoSlot3: string (optional per-slot photo, '' or 'data:image/' 11..200000 chars)
 //     createdAt: string (required, immutable, <= 40)
 //     updatedAt: string (required, <= 40)
 //
@@ -89,9 +90,18 @@ service cloud.firestore {
 
     function isValidThumbnail(thumb) {
       return thumb is string
-        && thumb.size() >= 11
-        && thumb.size() <= 200000
-        && thumb[0:11] == 'data:image/';
+        && (
+          thumb == ''
+          || (
+            thumb.size() >= 11
+            && thumb.size() <= 200000
+            && thumb[0:11] == 'data:image/'
+          )
+        );
+    }
+
+    function isOptionalPhotoSlot(data, key) {
+      return !(key in data) || isValidThumbnail(data[key]);
     }
 
     function isValidThumbnails(thumbs) {
@@ -159,6 +169,10 @@ service cloud.firestore {
           'estWeightOz',
           'photoChecks',
           'photoThumbnails',
+          'photoSlot0',
+          'photoSlot1',
+          'photoSlot2',
+          'photoSlot3',
           'notes',
           'createdAt',
           'updatedAt'
@@ -190,6 +204,10 @@ service cloud.firestore {
         && isOptionalNonNegativeNumber(data, 'estWeightOz', 5000)
         && (!('photoChecks' in data) || isValidPhotoChecks(data.photoChecks))
         && (!('photoThumbnails' in data) || isValidThumbnails(data.photoThumbnails))
+        && isOptionalPhotoSlot(data, 'photoSlot0')
+        && isOptionalPhotoSlot(data, 'photoSlot1')
+        && isOptionalPhotoSlot(data, 'photoSlot2')
+        && isOptionalPhotoSlot(data, 'photoSlot3')
         && isOptionalString(data, 'notes', 1000);
     }
 

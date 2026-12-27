@@ -219,13 +219,32 @@
         },
         "photoThumbnails": {
           "type": "array",
-          "description": "Up to 4 compressed JPEG data URLs (180 KB client target, 200 KB server ceiling each) for cross-device reference",
+          "description": "Legacy photo array (empty once migrated to fixed per-slot fields photoSlot0..photoSlot3)",
           "maxItems": 4,
           "items": {
             "type": "string",
-            "minLength": 11,
             "maxLength": 200000
           }
+        },
+        "photoSlot0": {
+          "type": "string",
+          "description": "Slot 1 (Cover) compressed JPEG data URL (empty string when slot is empty)",
+          "maxLength": 200000
+        },
+        "photoSlot1": {
+          "type": "string",
+          "description": "Slot 2 (Back) compressed JPEG data URL (empty string when slot is empty)",
+          "maxLength": 200000
+        },
+        "photoSlot2": {
+          "type": "string",
+          "description": "Slot 3 (Brand Tag) compressed JPEG data URL (empty string when slot is empty)",
+          "maxLength": 200000
+        },
+        "photoSlot3": {
+          "type": "string",
+          "description": "Slot 4 (Care Tag / Flaw) compressed JPEG data URL (empty string when slot is empty)",
+          "maxLength": 200000
         },
         "notes": {
           "type": "string",

@@ -25,8 +25,18 @@ export type SaveState = 'signed_out' | 'saved' | 'dirty' | 'saving' | 'offline_o
 
 export const MAX_PHOTOS = 4;
 
+export const PHOTO_SLOT_FIELDS = [
+  'photoSlot0',
+  'photoSlot1',
+  'photoSlot2',
+  'photoSlot3',
+] as const;
+
+export type PhotoSlotField = (typeof PHOTO_SLOT_FIELDS)[number];
+
 export interface PhotoSlotMeta {
-  index: number;
+  index: 0 | 1 | 2 | 3;
+  field: PhotoSlotField;
   number: number;
   role: string;
   shortLabel: string;
@@ -34,11 +44,33 @@ export interface PhotoSlotMeta {
 }
 
 export const PHOTO_SLOTS: readonly PhotoSlotMeta[] = [
-  { index: 0, number: 1, role: 'Cover', shortLabel: '1 · Cover', tip: 'Best full front shot' },
-  { index: 1, number: 2, role: 'Back', shortLabel: '2 · Back', tip: 'Full back view' },
-  { index: 2, number: 3, role: 'Brand Tag', shortLabel: '3 · Brand Tag', tip: 'Brand & size label' },
+  {
+    index: 0,
+    field: 'photoSlot0',
+    number: 1,
+    role: 'Cover',
+    shortLabel: '1 · Cover',
+    tip: 'Best full front shot',
+  },
+  {
+    index: 1,
+    field: 'photoSlot1',
+    number: 2,
+    role: 'Back',
+    shortLabel: '2 · Back',
+    tip: 'Full back view',
+  },
+  {
+    index: 2,
+    field: 'photoSlot2',
+    number: 3,
+    role: 'Brand Tag',
+    shortLabel: '3 · Brand Tag',
+    tip: 'Brand & size label',
+  },
   {
     index: 3,
+    field: 'photoSlot3',
     number: 4,
     role: 'Care Tag / Flaw',
     shortLabel: '4 · Care / Flaw',
@@ -127,7 +159,12 @@ export interface ClosetItem {
   packageType: string;
   estWeightOz: number;
   photoChecks: string[];
+  /** Legacy array kept for seamless migration of earlier items; canonical photos live in photoSlot0..3 */
   photoThumbnails: string[];
+  photoSlot0: string;
+  photoSlot1: string;
+  photoSlot2: string;
+  photoSlot3: string;
   notes: string;
   createdAt: string;
   updatedAt: string;
@@ -156,7 +193,10 @@ export const EDITABLE_ITEM_FIELDS = [
   'packageType',
   'estWeightOz',
   'photoChecks',
-  'photoThumbnails',
+  'photoSlot0',
+  'photoSlot1',
+  'photoSlot2',
+  'photoSlot3',
   'notes',
 ] as const;
 
@@ -185,7 +225,10 @@ export const EDITABLE_ITEM_FIELD_LABELS: Record<EditableItemField, string> = {
   packageType: 'Package Type',
   estWeightOz: 'Shipping Weight',
   photoChecks: 'Photo Checklist',
-  photoThumbnails: 'Photos',
+  photoSlot0: 'Photo 1 · Cover',
+  photoSlot1: 'Photo 2 · Back',
+  photoSlot2: 'Photo 3 · Brand Tag',
+  photoSlot3: 'Photo 4 · Care / Flaw',
   notes: 'Private Notes',
 };
 

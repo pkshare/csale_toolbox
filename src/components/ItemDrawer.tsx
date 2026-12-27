@@ -28,12 +28,15 @@ import {
   MAX_PHOTOS,
   PHOTO_CHECKLIST,
   PHOTO_SLOTS,
+  PHOTO_SLOT_FIELDS,
   STATUS_META,
   type ClosetItem,
   type ClosetSettings,
   type ConditionTier,
   type EditableItemField,
   type ItemStatus,
+  type PhotoSlotField,
+  type PhotoSlotMeta,
   type SaveState,
   type StepMissingTarget,
 } from '../types';
@@ -44,21 +47,34 @@ import {
   calculatePlatformFees,
   compressImageToDataUrl,
   copyToClipboard,
+  countFilledPhotos,
   deepEqual,
   getActivePlatforms,
   getMeasurementHints,
+  getPhotoSlots,
   getPlatformTitleLimit,
   getStepMissingFields,
   validateThumbnailsBudget,
 } from '../lib/resaleHelpers';
 import { analyzeItemWithGemini } from '../lib/geminiClient';
 import { getFriendlyErrorMessage, getStandaloneSignInUrl } from '../firebase';
+import { CameraCaptureModal } from './CameraCaptureModal';
+
+function isMobileCameraDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod|Android|Mobile/i.test(ua)) return true;
+  // iPadOS reports Macintosh in UA with multi-touch points
+  if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return true;
+  return false;
+}
 
 export interface ItemWriteResult {
   ok: boolean;
   itemId?: string;
   itemCode?: string;
   notes?: string;
+  updatedAt?: string;
   error?: string;
   needsSignIn?: boolean;
 }
@@ -101,6 +117,9 @@ const NUMERIC_FIELDS = new Set<EditableItemField>([
   'estWeightOz',
 ]);
 
+const PHOTO_SLOT_FIELD_SET = new Set<EditableItemField>(PHOTO_SLOT_FIELDS);
+const RECENT_ECHO_TTL_MS = 30_000;
+
 function prevStatusBeforePriced(status: ItemStatus): boolean {
   return status === 'intake_draft' || status === 'photos_ready';
 }
@@ -111,8 +130,10 @@ function clampNonNegative(val: number): number {
 }
 
 function formatConflictPreview(field: EditableItemField, value: unknown): string {
-  if (field === 'photoThumbnails' && Array.isArray(value)) {
-    return `${value.length} photo${value.length === 1 ? '' : 's'}`;
+  if (PHOTO_SLOT_FIELD_SET.has(field)) {
+    return typeof value === 'string' && value.startsWith('data:image/')
+      ? 'a different photo'
+      : 'empty slot (removed)';
   }
   if (field === 'photoChecks' && Array.isArray(value)) {
     return `${value.length}/6 shots checked`;
@@ -144,7 +165,16 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   onClose,
   onOpenAISetup,
 }) => {
-  const [draft, setDraft] = useState<ClosetItem>(initialDraft);
+  const [draft, setDraft] = useState<ClosetItem>(() => {
+    const slots = getPhotoSlots(initialDraft);
+    return {
+      ...initialDraft,
+      photoSlot0: slots[0],
+      photoSlot1: slots[1],
+      photoSlot2: slots[2],
+      photoSlot3: slots[3],
+    };
+  });
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [saveState, setSaveState] = useState<SaveState>(() =>
     isSignedIn ? 'saved' : 'signed_out'
@@ -156,7 +186,10 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   >({});
   const [remotelyDeleted, setRemotelyDeleted] = useState(false);
 
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadingSlot, setUploadingSlot] = useState<number | 'multi' | null>(null);
+  const uploadingPhoto = uploadingSlot !== null;
+  const [cameraModalSlot, setCameraModalSlot] = useState<0 | 1 | 2 | 3 | null>(null);
+  const useDesktopCameraModal = useMemo(() => !isMobileCameraDevice(), []);
   const [photoNotice, setPhotoNotice] = useState('');
   const [showPhotoChecklist, setShowPhotoChecklist] = useState<boolean>(
     () => initialDraft.photoChecks.length < 4
@@ -172,12 +205,16 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   const [pendingGuardAction, setPendingGuardAction] = useState<null | 'close' | 'ai_setup'>(null);
 
   // Sync engine refs (always fresh inside async callbacks & event listeners)
-  const draftRef = useRef<ClosetItem>(initialDraft);
+  const draftRef = useRef<ClosetItem>(draft);
   const dirtyFieldsRef = useRef<Set<EditableItemField>>(new Set());
   const inFlightRef = useRef<Map<EditableItemField, unknown>>(new Map());
-  const recentlySentRef = useRef<Map<EditableItemField, unknown[]>>(new Map());
+  const recentlySentRef = useRef<
+    Map<EditableItemField, Array<{ value: unknown; expiresAt: number }>>
+  >(new Map());
+  const lastConfirmedWriteAtRef = useRef<Map<EditableItemField, string>>(new Map());
   const activeFieldRef = useRef<EditableItemField | null>(null);
   const creatingPromiseRef = useRef<Promise<ItemWriteResult> | null>(null);
+  const inFlightFlushPromiseRef = useRef<Promise<ItemWriteResult> | null>(null);
   const lastServerRef = useRef<ClosetItem | null>(remoteItem);
   const seenRemoteSnapshotRef = useRef<boolean>(Boolean(remoteItem));
   const debounceTimerRef = useRef<number | null>(null);
@@ -201,20 +238,23 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   const prevSignedInRef = useRef(isSignedIn);
 
   const recordRecentlySent = useCallback((field: EditableItemField, val: unknown) => {
-    const queue = recentlySentRef.current.get(field) || [];
-    queue.push(val);
-    if (queue.length > 10) queue.shift();
+    const now = Date.now();
+    const queue = (recentlySentRef.current.get(field) || []).filter(
+      (entry) => entry.expiresAt > now
+    );
+    queue.push({ value: val, expiresAt: now + RECENT_ECHO_TTL_MS });
+    if (queue.length > 12) queue.shift();
     recentlySentRef.current.set(field, queue);
   }, []);
 
-  const consumeRecentlySent = useCallback((field: EditableItemField, serverVal: unknown): boolean => {
+  // Keep recently-sent echoes alive for 30s (Firestore emits both optimistic + confirmed snapshots!)
+  const hasRecentlySent = useCallback((field: EditableItemField, serverVal: unknown): boolean => {
+    const now = Date.now();
     const queue = recentlySentRef.current.get(field);
     if (!queue || queue.length === 0) return false;
-    const matchIdx = queue.findIndex((sent) => deepEqual(sent, serverVal));
-    if (matchIdx === -1) return false;
-    // Drop this echo and any older superseded writes from the same client
-    queue.splice(0, matchIdx + 1);
-    return true;
+    const fresh = queue.filter((entry) => entry.expiresAt > now);
+    recentlySentRef.current.set(field, fresh);
+    return fresh.some((entry) => deepEqual(entry.value, serverVal));
   }, []);
 
   // Refs for Step 3 jump-to-field focus
@@ -270,6 +310,17 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
         await creatingPromiseRef.current;
       }
 
+      // Wait for an in-flight write to finish, then flush any remaining dirty edits before resolving!
+      if (flushingRef.current && inFlightFlushPromiseRef.current) {
+        pendingFlushAgainRef.current = true;
+        const firstRes = await inFlightFlushPromiseRef.current;
+        if (!firstRes.ok) return firstRes;
+        if (dirtyFieldsRef.current.size === 0 && !opts?.forceCreate && !remotelyDeletedRef.current) {
+          return firstRes;
+        }
+        return flushNow(opts);
+      }
+
       const hasDirtyFields = dirtyFieldsRef.current.size > 0;
       const shouldForceCreate = Boolean(opts?.forceCreate) || remotelyDeletedRef.current;
       if (!hasDirtyFields && !shouldForceCreate) {
@@ -278,133 +329,135 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
         return { ok: true, itemId: persistedIdRef.current };
       }
 
-      if (flushingRef.current) {
-        pendingFlushAgainRef.current = true;
-        return { ok: true, itemId: persistedIdRef.current };
-      }
-
       flushingRef.current = true;
       setSaveState('saving');
       setSaveError('');
 
-      try {
-        const currentDraft = draftRef.current;
-        const sentSnapshot = new Map<EditableItemField, unknown>();
-        inFlightRef.current = sentSnapshot;
+      const runFlush = async (): Promise<ItemWriteResult> => {
+        try {
+          const currentDraft = draftRef.current;
+          const sentSnapshot = new Map<EditableItemField, unknown>();
+          inFlightRef.current = sentSnapshot;
 
-        let result: ItemWriteResult;
+          let result: ItemWriteResult;
 
-        if (!isPersistedRef.current || remotelyDeletedRef.current) {
-          for (const k of EDITABLE_ITEM_FIELDS) {
-            sentSnapshot.set(k, currentDraft[k]);
-            recordRecentlySent(k, currentDraft[k]);
-          }
-          const p = onCreateItem(currentDraft);
-          creatingPromiseRef.current = p;
-          result = await p;
-          creatingPromiseRef.current = null;
-
-          if (!result.ok) {
-            setSaveState(result.needsSignIn ? 'signed_out' : 'offline_or_error');
-            if (result.error) setSaveError(result.error);
-            return result;
-          }
-
-          isPersistedRef.current = true;
-          setRemotelyDeleted(false);
-          remotelyDeletedRef.current = false;
-
-          const newId = result.itemId || persistedIdRef.current;
-          persistedIdRef.current = newId;
-          const updatedLocal: ClosetItem = {
-            ...draftRef.current,
-            id: newId,
-            ...(result.itemCode ? { itemCode: result.itemCode } : {}),
-            ...(result.notes !== undefined ? { notes: result.notes } : {}),
-          };
-          draftRef.current = updatedLocal;
-          setDraft(updatedLocal);
-          if (result.notes !== undefined) {
-            recordRecentlySent('notes', result.notes);
-          }
-
-          // Clear dirty flag only for fields whose values didn't change while write was in flight
-          for (const k of EDITABLE_ITEM_FIELDS) {
-            if (deepEqual(draftRef.current[k], sentSnapshot.get(k))) {
-              dirtyFieldsRef.current.delete(k);
+          if (!isPersistedRef.current || remotelyDeletedRef.current) {
+            for (const k of EDITABLE_ITEM_FIELDS) {
+              sentSnapshot.set(k, currentDraft[k]);
+              recordRecentlySent(k, currentDraft[k]);
             }
-          }
-        } else {
-          const patch: Partial<ClosetItem> = {};
-          for (const k of Array.from(dirtyFieldsRef.current)) {
-            const val = currentDraft[k];
-            (patch as Record<string, unknown>)[k] = val;
-            sentSnapshot.set(k, val);
-            recordRecentlySent(k, val);
-          }
+            const p = onCreateItem(currentDraft);
+            creatingPromiseRef.current = p;
+            result = await p;
+            creatingPromiseRef.current = null;
 
-          if (Object.keys(patch).length === 0) {
-            setSaveState('saved');
-            return { ok: true, itemId: persistedIdRef.current };
-          }
+            if (!result.ok) {
+              setSaveState(result.needsSignIn ? 'signed_out' : 'offline_or_error');
+              if (result.error) setSaveError(result.error);
+              return result;
+            }
 
-          result = await onPatchItem(persistedIdRef.current, patch);
+            isPersistedRef.current = true;
+            setRemotelyDeleted(false);
+            remotelyDeletedRef.current = false;
 
-          if (!result.ok) {
-            setSaveState(result.needsSignIn ? 'signed_out' : 'offline_or_error');
-            if (result.error) setSaveError(result.error);
-            return result;
-          }
+            const newId = result.itemId || persistedIdRef.current;
+            persistedIdRef.current = newId;
+            const updatedLocal: ClosetItem = {
+              ...draftRef.current,
+              id: newId,
+              ...(result.itemCode ? { itemCode: result.itemCode } : {}),
+              ...(result.notes !== undefined ? { notes: result.notes } : {}),
+            };
+            draftRef.current = updatedLocal;
+            setDraft(updatedLocal);
+            if (result.notes !== undefined) {
+              recordRecentlySent('notes', result.notes);
+            }
 
-          // Keep lastServerRef aligned with our confirmed patch values so our own snapshot echo never looks remote
-          if (lastServerRef.current) {
-            const nextServerBase: Record<string, unknown> = { ...lastServerRef.current };
+            // Clear dirty flag only for fields whose values didn't change while write was in flight
+            for (const k of EDITABLE_ITEM_FIELDS) {
+              if (result.updatedAt) {
+                lastConfirmedWriteAtRef.current.set(k, result.updatedAt);
+              }
+              if (deepEqual(draftRef.current[k], sentSnapshot.get(k))) {
+                dirtyFieldsRef.current.delete(k);
+              }
+            }
+          } else {
+            const patch: Partial<ClosetItem> = {};
+            for (const k of Array.from(dirtyFieldsRef.current)) {
+              const val = currentDraft[k];
+              (patch as Record<string, unknown>)[k] = val;
+              sentSnapshot.set(k, val);
+              recordRecentlySent(k, val);
+            }
+
+            if (Object.keys(patch).length === 0) {
+              setSaveState('saved');
+              return { ok: true, itemId: persistedIdRef.current };
+            }
+
+            result = await onPatchItem(persistedIdRef.current, patch);
+
+            if (!result.ok) {
+              setSaveState(result.needsSignIn ? 'signed_out' : 'offline_or_error');
+              if (result.error) setSaveError(result.error);
+              return result;
+            }
+
+            // NOTE: Never mutate lastServerRef here — only onSnapshot updates lastServerRef!
+            // Record our confirmed write timestamp per field so pre-write snapshots never revert it.
             for (const [k, sentVal] of sentSnapshot.entries()) {
-              nextServerBase[k] = sentVal;
-            }
-            lastServerRef.current = nextServerBase as unknown as ClosetItem;
-          }
-
-          for (const [k, sentVal] of sentSnapshot.entries()) {
-            if (deepEqual(draftRef.current[k], sentVal)) {
-              dirtyFieldsRef.current.delete(k);
+              if (result.updatedAt) {
+                lastConfirmedWriteAtRef.current.set(k, result.updatedAt);
+              }
+              if (deepEqual(draftRef.current[k], sentVal)) {
+                dirtyFieldsRef.current.delete(k);
+              }
             }
           }
-        }
 
-        inFlightRef.current = new Map();
+          inFlightRef.current = new Map();
 
-        if (dirtyFieldsRef.current.size > 0) {
-          setSaveState('dirty');
-          debounceTimerRef.current = window.setTimeout(() => {
-            void flushNow();
-          }, 500);
-        } else {
-          setSaveState('saved');
-          setSaveError('');
-        }
+          if (dirtyFieldsRef.current.size > 0) {
+            setSaveState('dirty');
+            debounceTimerRef.current = window.setTimeout(() => {
+              void flushNow();
+            }, 250);
+          } else {
+            setSaveState('saved');
+            setSaveError('');
+          }
 
-        return { ok: true, itemId: persistedIdRef.current };
-      } catch (err) {
-        const msg = getFriendlyErrorMessage(err);
-        setSaveState('offline_or_error');
-        setSaveError(msg);
-        return { ok: false, error: msg };
-      } finally {
-        flushingRef.current = false;
-        if (
-          pendingFlushAgainRef.current &&
-          dirtyFieldsRef.current.size > 0 &&
-          isSignedInRef.current
-        ) {
-          pendingFlushAgainRef.current = false;
-          window.setTimeout(() => {
-            void flushNow();
-          }, 80);
-        } else {
-          pendingFlushAgainRef.current = false;
+          return { ok: true, itemId: persistedIdRef.current };
+        } catch (err) {
+          const msg = getFriendlyErrorMessage(err);
+          setSaveState('offline_or_error');
+          setSaveError(msg);
+          return { ok: false, error: msg };
+        } finally {
+          inFlightRef.current = new Map();
+          flushingRef.current = false;
+          inFlightFlushPromiseRef.current = null;
+          if (
+            pendingFlushAgainRef.current &&
+            dirtyFieldsRef.current.size > 0 &&
+            isSignedInRef.current
+          ) {
+            pendingFlushAgainRef.current = false;
+            window.setTimeout(() => {
+              void flushNow();
+            }, 60);
+          } else {
+            pendingFlushAgainRef.current = false;
+          }
         }
-      }
+      };
+
+      const flushPromise = runFlush();
+      inFlightFlushPromiseRef.current = flushPromise;
+      return flushPromise;
     },
     [onCreateItem, onPatchItem, onSignIn, recordRecentlySent]
   );
@@ -448,33 +501,54 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       return;
     }
 
+    // Never process an older/out-of-order snapshot that lags behind what we already saw
+    if (
+      prevServer.updatedAt &&
+      remoteItem.updatedAt &&
+      remoteItem.updatedAt < prevServer.updatedAt
+    ) {
+      return;
+    }
+
     const autoMergedPatch: Partial<ClosetItem> = {};
     const autoMergedFields: EditableItemField[] = [];
     const newConflicts: Partial<Record<EditableItemField, unknown>> = {};
+    const resolvedConflictFields: EditableItemField[] = [];
 
     for (const field of EDITABLE_ITEM_FIELDS) {
       const serverVal = remoteItem[field];
       const prevServerVal = prevServer[field];
+      const localVal = draftRef.current[field];
+
+      // Whenever server matches our local screen, any earlier conflict on this field is resolved!
+      if (deepEqual(localVal, serverVal)) {
+        resolvedConflictFields.push(field);
+        continue;
+      }
 
       if (deepEqual(serverVal, prevServerVal)) continue;
 
-      // Ignore our own autosave/local-cache echo so continuing to type never fires a false conflict!
-      if (consumeRecentlySent(field, serverVal)) continue;
+      // Ignore any snapshot predating our own confirmed write on this exact field
+      const confirmedWriteAt = lastConfirmedWriteAtRef.current.get(field);
+      if (confirmedWriteAt && remoteItem.updatedAt && remoteItem.updatedAt < confirmedWriteAt) {
+        continue;
+      }
 
-      const localVal = draftRef.current[field];
+      // Ignore echoes of values this device recently sent (covers optimistic + server ack snapshots)
+      if (hasRecentlySent(field, serverVal)) continue;
+
+      // Never raise a conflict while this exact field is mid-upload from this device
+      if (inFlightRef.current.has(field)) continue;
+
       const isLocallyDirty =
         dirtyFieldsRef.current.has(field) || activeFieldRef.current === field;
 
       if (isLocallyDirty) {
-        // Only flag conflict if remote differs from user's local value
-        if (!deepEqual(localVal, serverVal)) {
-          newConflicts[field] = serverVal;
-        }
+        newConflicts[field] = serverVal;
       } else {
-        if (!deepEqual(localVal, serverVal)) {
-          (autoMergedPatch as Record<string, unknown>)[field] = serverVal;
-          autoMergedFields.push(field);
-        }
+        (autoMergedPatch as Record<string, unknown>)[field] = serverVal;
+        autoMergedFields.push(field);
+        resolvedConflictFields.push(field);
       }
     }
 
@@ -489,8 +563,15 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       draftRef.current = mergedDraft;
       setDraft(mergedDraft);
 
-      if (autoMergedFields.includes('photoThumbnails')) {
-        showSyncToast('Synced photo update from your other device');
+      const mergedPhotoFields = autoMergedFields.filter((f) => PHOTO_SLOT_FIELD_SET.has(f));
+      if (mergedPhotoFields.length > 0 && mergedPhotoFields.length === autoMergedFields.length) {
+        if (mergedPhotoFields.length === 1) {
+          showSyncToast(
+            `Synced ${EDITABLE_ITEM_FIELD_LABELS[mergedPhotoFields[0]]} from your other device`
+          );
+        } else {
+          showSyncToast(`Synced ${mergedPhotoFields.length} photo updates from your other device`);
+        }
       } else {
         const labels = autoMergedFields
           .slice(0, 2)
@@ -500,10 +581,28 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       }
     }
 
-    if (Object.keys(newConflicts).length > 0) {
-      setRemoteConflicts((prev) => ({ ...prev, ...newConflicts }));
+    if (Object.keys(newConflicts).length > 0 || resolvedConflictFields.length > 0) {
+      setRemoteConflicts((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const f of resolvedConflictFields) {
+          if (f in next) {
+            delete next[f];
+            changed = true;
+          }
+        }
+        for (const [f, val] of Object.entries(newConflicts) as Array<
+          [EditableItemField, unknown]
+        >) {
+          if (!deepEqual(next[f], val)) {
+            next[f] = val;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
     }
-  }, [remoteItem, showSyncToast, consumeRecentlySent]);
+  }, [remoteItem, showSyncToast, hasRecentlySent]);
 
   // Lifecycle flushes: visibilitychange (iPhone lock/app switch), pagehide, beforeunload, online retry
   useEffect(() => {
@@ -590,10 +689,27 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       setDraft(next);
       setErrorMsg('');
 
+      const touchedKeys: EditableItemField[] = [];
       for (const k of Object.keys(normalized) as EditableItemField[]) {
         if ((EDITABLE_ITEM_FIELDS as readonly string[]).includes(k)) {
           dirtyFieldsRef.current.add(k);
+          touchedKeys.push(k);
         }
+      }
+
+      // A deliberate new edit on this device supersedes any older conflict banner for that same field
+      if (touchedKeys.length > 0) {
+        setRemoteConflicts((prevConflicts) => {
+          let changed = false;
+          const copy = { ...prevConflicts };
+          for (const k of touchedKeys) {
+            if (k in copy) {
+              delete copy[k];
+              changed = true;
+            }
+          }
+          return changed ? copy : prevConflicts;
+        });
       }
 
       if (!isSignedInRef.current) {
@@ -758,99 +874,141 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
     }
   };
 
-  // Explicit 4-Slot Photo Handlers (with e.target.value = '' reset + budget guard + immediate sync)
-  const handlePhotoUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    replaceSlotIdx?: number
+  // Fixed 4-Slot Photo Handlers — each slot (0..3) stays pinned in place and syncs independently!
+  const processPhotoFiles = async (
+    fileArray: File[],
+    targetSlotIdx?: 0 | 1 | 2 | 3
   ) => {
-    const fileArray = e.target.files ? Array.from(e.target.files) : [];
-    // CRITICAL for iOS Safari: reset value immediately so retaking/re-picking image.jpg always fires onChange
-    e.target.value = '';
     if (!fileArray.length || uploadingPhoto) return;
 
     setErrorMsg('');
     setPhotoNotice('');
-    setUploadingPhoto(true);
+    setUploadingSlot(targetSlotIdx !== undefined ? targetSlotIdx : 'multi');
 
     try {
-      const currentThumbs = [...draftRef.current.photoThumbnails];
+      const currentSlots = getPhotoSlots(draftRef.current);
 
-      if (replaceSlotIdx !== undefined && replaceSlotIdx < currentThumbs.length) {
+      if (targetSlotIdx !== undefined) {
         const compressed = await compressImageToDataUrl(fileArray[0]);
-        const nextThumbs = [...currentThumbs];
-        nextThumbs[replaceSlotIdx] = compressed;
+        const nextSlots = [...currentSlots] as [string, string, string, string];
+        nextSlots[targetSlotIdx] = compressed;
 
-        const budget = validateThumbnailsBudget(nextThumbs);
+        const budget = validateThumbnailsBudget(nextSlots);
         if (!budget.ok) {
           setErrorMsg(budget.error || 'That photo is too large to sync.');
           return;
         }
-        updateFields({ photoThumbnails: nextThumbs }, 'immediate');
-        setPhotoNotice(`Updated Photo ${replaceSlotIdx + 1}.`);
+
+        const slotMeta = PHOTO_SLOTS[targetSlotIdx];
+        const slotField: PhotoSlotField = PHOTO_SLOT_FIELDS[targetSlotIdx];
+        const filledCount = nextSlots.filter(Boolean).length;
+        const nextStatus =
+          draftRef.current.status === 'intake_draft' && filledCount >= 2
+            ? 'photos_ready'
+            : draftRef.current.status;
+
+        updateFields(
+          {
+            [slotField]: compressed,
+            ...(nextStatus !== draftRef.current.status ? { status: nextStatus } : {}),
+          },
+          'immediate'
+        );
+        setPhotoNotice(`Saved to Slot ${slotMeta.number} (${slotMeta.role}).`);
       } else {
-        const remaining = Math.max(0, MAX_PHOTOS - currentThumbs.length);
-        if (remaining === 0) {
+        const emptyIndices = ([0, 1, 2, 3] as const).filter((i) => !currentSlots[i]);
+        if (emptyIndices.length === 0) {
           setErrorMsg(
             'All 4 synced photo slots are full. Tap Replace or Remove on any slot to swap a photo.'
           );
           return;
         }
 
-        const toProcess = fileArray.slice(0, remaining);
+        const toProcess = fileArray.slice(0, emptyIndices.length);
         const skippedCount = fileArray.length - toProcess.length;
-        const nextThumbs = [...currentThumbs];
+        const nextSlots = [...currentSlots] as [string, string, string, string];
+        const patch: Partial<ClosetItem> = {};
 
-        for (const file of toProcess) {
-          const compressed = await compressImageToDataUrl(file);
-          nextThumbs.push(compressed);
+        for (let i = 0; i < toProcess.length; i += 1) {
+          const targetIdx = emptyIndices[i];
+          const compressed = await compressImageToDataUrl(toProcess[i]);
+          nextSlots[targetIdx] = compressed;
+          patch[PHOTO_SLOT_FIELDS[targetIdx]] = compressed;
         }
 
-        const budget = validateThumbnailsBudget(nextThumbs);
+        const budget = validateThumbnailsBudget(nextSlots);
         if (!budget.ok) {
           setErrorMsg(budget.error || 'Photos exceed the fast cross-device sync limit.');
           return;
         }
 
-        const nextStatus =
-          draftRef.current.status === 'intake_draft' && nextThumbs.length >= 2
-            ? 'photos_ready'
-            : draftRef.current.status;
+        const filledCount = nextSlots.filter(Boolean).length;
+        if (draftRef.current.status === 'intake_draft' && filledCount >= 2) {
+          patch.status = 'photos_ready';
+        }
 
-        updateFields(
-          {
-            photoThumbnails: nextThumbs,
-            ...(nextStatus !== draftRef.current.status ? { status: nextStatus } : {}),
-          },
-          'immediate'
-        );
+        updateFields(patch, 'immediate');
 
         if (skippedCount > 0) {
           setPhotoNotice(
-            `Added ${toProcess.length} photo${toProcess.length === 1 ? '' : 's'} — skipped ${skippedCount} extra because each item holds up to ${MAX_PHOTOS} synced thumbnails.`
+            `Filled ${toProcess.length} empty slot${toProcess.length === 1 ? '' : 's'} — skipped ${skippedCount} extra because each item holds up to ${MAX_PHOTOS} synced thumbnails.`
+          );
+        } else {
+          setPhotoNotice(
+            `Added ${toProcess.length} photo${toProcess.length === 1 ? '' : 's'} into your empty slots.`
           );
         }
       }
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
-      setUploadingPhoto(false);
+      setUploadingSlot(null);
     }
   };
 
-  const handleMakeCover = (idx: number) => {
-    const current = draftRef.current.photoThumbnails;
-    if (idx <= 0 || idx >= current.length) return;
-    const next = [current[idx], ...current.filter((_, i) => i !== idx)];
-    setPhotoNotice('Moved photo to Slot 1 (Cover).');
-    updateFields({ photoThumbnails: next }, 'immediate');
+  const handlePhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    targetSlotIdx?: 0 | 1 | 2 | 3
+  ) => {
+    const fileArray = e.target.files ? Array.from(e.target.files) : [];
+    // CRITICAL for iOS Safari: reset value immediately so retaking/re-picking image.jpg always fires onChange
+    e.target.value = '';
+    await processPhotoFiles(fileArray, targetSlotIdx);
   };
 
-  const handleRemovePhoto = (idx: number) => {
-    const current = draftRef.current.photoThumbnails;
-    if (idx < 0 || idx >= current.length) return;
-    const next = current.filter((_, i) => i !== idx);
-    setPhotoNotice(`Removed Photo ${idx + 1}.`);
-    updateFields({ photoThumbnails: next }, 'immediate');
+  // Swap Slot idx <-> Slot 1 (Cover) WITHOUT shifting any other slots!
+  const handleMakeCover = (idx: 0 | 1 | 2 | 3) => {
+    if (idx === 0) return;
+    const currentSlots = getPhotoSlots(draftRef.current);
+    const chosen = currentSlots[idx];
+    if (!chosen) return;
+    const prevCover = currentSlots[0];
+    const targetField: PhotoSlotField = PHOTO_SLOT_FIELDS[idx];
+
+    updateFields(
+      {
+        photoSlot0: chosen,
+        [targetField]: prevCover,
+      },
+      'immediate'
+    );
+    setPhotoNotice(
+      prevCover
+        ? `Swapped Slot ${idx + 1} with Slot 1 (Cover) — other slots stayed put.`
+        : `Moved Slot ${idx + 1} into Slot 1 (Cover) — other slots stayed put.`
+    );
+  };
+
+  // Clear ONLY this slot — NEVER shifts or moves your other photos!
+  const handleRemovePhoto = (idx: 0 | 1 | 2 | 3) => {
+    const currentSlots = getPhotoSlots(draftRef.current);
+    if (!currentSlots[idx]) return;
+    const slotMeta = PHOTO_SLOTS[idx];
+    const slotField: PhotoSlotField = PHOTO_SLOT_FIELDS[idx];
+    updateFields({ [slotField]: '' }, 'immediate');
+    setPhotoNotice(
+      `Removed Slot ${slotMeta.number} (${slotMeta.role}) — your other photos stayed in their slots.`
+    );
   };
 
   const togglePhotoCheck = (id: string) => {
@@ -980,30 +1138,78 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
     }, 60);
   };
 
-  // Helper to render inline conflict banner right above any conflicted field
+  // Helper to render inline conflict banner right above any conflicted text/number field
+  // Keep Mine is ALWAYS the primary button so a quick tap never wipes out your latest edits!
   const renderConflict = (field: EditableItemField) => {
     if (!(field in remoteConflicts)) return null;
     const remoteVal = remoteConflicts[field];
     return (
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-950">
         <span>
-          Updated on your other device:{' '}
+          Other device has:{' '}
           <strong>{formatConflictPreview(field, remoteVal)}</strong>
         </span>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => acceptRemoteField(field)}
-            className="rounded-md bg-amber-800 px-2 py-0.5 font-semibold text-white hover:bg-amber-900"
+            onClick={() => keepMineField(field)}
+            className="rounded-md bg-emerald-800 px-2.5 py-0.5 font-semibold text-white hover:bg-emerald-900"
           >
-            Use Other Device
+            Keep Mine
           </button>
           <button
             type="button"
-            onClick={() => keepMineField(field)}
+            onClick={() => acceptRemoteField(field)}
             className="rounded-md border border-amber-400 bg-white px-2 py-0.5 font-semibold text-amber-950 hover:bg-amber-100"
           >
-            Keep Mine
+            Switch to Other Device
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // Per-slot photo conflict card with visual thumbnail preview so you NEVER guess blindly!
+  const renderPhotoSlotConflict = (slot: PhotoSlotMeta) => {
+    if (!(slot.field in remoteConflicts)) return null;
+    const remoteVal = remoteConflicts[slot.field];
+    const remoteImg = typeof remoteVal === 'string' && remoteVal.startsWith('data:image/') ? remoteVal : '';
+
+    return (
+      <div className="border-t border-amber-300 bg-amber-50 p-2 space-y-1.5 text-left">
+        <div className="flex items-center gap-2">
+          {remoteImg ? (
+            <img
+              src={remoteImg}
+              alt={`Other device ${slot.shortLabel}`}
+              className="h-9 w-9 shrink-0 rounded-md border border-amber-300 object-cover"
+            />
+          ) : (
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-dashed border-amber-400 bg-white text-[9px] font-bold text-amber-800">
+              Empty
+            </div>
+          )}
+          <div className="min-w-0 text-[10px] leading-tight text-amber-950">
+            <div className="font-bold">Different on other device</div>
+            <div className="text-amber-800">
+              {remoteImg ? 'Preview shown on left' : 'Removed on other device'}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => keepMineField(slot.field)}
+            className="w-full rounded-md bg-emerald-800 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-900"
+          >
+            Keep This Photo
+          </button>
+          <button
+            type="button"
+            onClick={() => acceptRemoteField(slot.field)}
+            className="w-full rounded-md border border-amber-400 bg-white px-2 py-1 text-[10px] font-semibold text-amber-950 hover:bg-amber-100"
+          >
+            {remoteImg ? 'Use Other Photo' : 'Clear Slot Instead'}
           </button>
         </div>
       </div>
@@ -1039,10 +1245,10 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
           type="button"
           onClick={() => void flushNow()}
           className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
-          title="Wait for green check before switching devices"
+          title="Saves your latest changes from this device up to the cloud"
         >
           <span className="h-2 w-2 rounded-full bg-amber-500" />
-          <span>Unsaved edits · Save now</span>
+          <span>Saving soon · Save now</span>
         </button>
       );
     }
@@ -1069,7 +1275,10 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
     );
   };
 
-  const remainingPhotoSlots = Math.max(0, MAX_PHOTOS - draft.photoThumbnails.length);
+  const photoSlots = getPhotoSlots(draft);
+  const filledPhotoCount = countFilledPhotos(draft);
+  const remainingPhotoSlots = Math.max(0, MAX_PHOTOS - filledPhotoCount);
+  const firstEmptySlotIdx = photoSlots.findIndex((s) => !s);
   const isOverTitleLimit = draft.titleDraft.length > titleLimit;
 
   const missingSummaryText = useMemo(() => {
@@ -1349,24 +1558,22 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
           {/* ================= STEP 1: PHOTOS & DETAILS ================= */}
           {step === 1 && (
             <div className="space-y-4">
-              {/* Explicit 4-Slot Photo Grid */}
+              {/* Explicit 4-Slot Photo Grid (Fixed slots — deleting never shifts other photos!) */}
               <div
-                ref={setFieldRef('photoThumbnails')}
+                ref={setFieldRef('photoSlot0')}
                 tabIndex={-1}
                 className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3"
               >
-                {renderConflict('photoThumbnails')}
-
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-stone-950">
-                      Reference Photos ({draft.photoThumbnails.length} of {MAX_PHOTOS} slots used ·{' '}
+                      Reference Photos ({filledPhotoCount} of {MAX_PHOTOS} slots used ·{' '}
                       {remainingPhotoSlots} remaining)
                     </h3>
                     <p className="mt-0.5 text-xs text-stone-500">
-                      Save up to 4 quick thumbnails here so your PC &amp; iPhone stay fast and
-                      synced. Keep all full-resolution originals in your iPhone Photos app for
-                      uploading to Poshmark/eBay.
+                      Each slot stays fixed in place—removing or replacing one photo never moves
+                      your other photos. Keep full-resolution originals in your iPhone Photos app
+                      for uploading to Poshmark/eBay.
                     </p>
                   </div>
 
@@ -1378,9 +1585,9 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                     >
                       <ImagePlus className="h-3.5 w-3.5" />
                       <span>
-                        {uploadingPhoto
+                        {uploadingSlot === 'multi'
                           ? 'Processing...'
-                          : `Add Multiple (up to ${remainingPhotoSlots})`}
+                          : `Fill Empty Slots (up to ${remainingPhotoSlots})`}
                       </span>
                       <input
                         type="file"
@@ -1395,21 +1602,22 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                 </div>
 
                 {photoNotice && (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-950">
                     {photoNotice}
                   </div>
                 )}
 
-                {/* 4 Numbered Visual Cards */}
+                {/* 4 Fixed-Position Visual Cards */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   {PHOTO_SLOTS.map((slot) => {
-                    const src = draft.photoThumbnails[slot.index];
-                    const isNextEmpty = !src && slot.index === draft.photoThumbnails.length;
+                    const src = photoSlots[slot.index];
+                    const isNextEmpty = !src && slot.index === firstEmptySlotIdx;
+                    const isSlotBusy = uploadingSlot === slot.index;
 
                     if (src) {
                       return (
                         <div
-                          key={slot.index}
+                          key={slot.field}
                           className="flex flex-col overflow-hidden rounded-xl border border-stone-200 bg-stone-50"
                         >
                           <div className="relative aspect-square bg-stone-100">
@@ -1421,42 +1629,100 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                             <span className="absolute left-1.5 top-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
                               {slot.shortLabel}
                             </span>
+                            {isSlotBusy && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/45 text-[11px] font-bold text-white">
+                                Updating...
+                              </div>
+                            )}
                           </div>
+
+                          {renderPhotoSlotConflict(slot)}
 
                           {/* Always-visible touch-friendly controls for iPhone & PC */}
                           <div className="grid grid-cols-2 gap-1 p-1.5 bg-white border-t border-stone-200">
-                            <label
-                              className={`inline-flex min-h-[30px] items-center justify-center rounded-lg border border-stone-200 bg-stone-50 px-1.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100 ${
-                                uploadingPhoto ? 'pointer-events-none opacity-50' : 'cursor-pointer'
-                              }`}
-                            >
-                              <span>Replace</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                disabled={uploadingPhoto}
-                                className="hidden"
-                                onChange={(e) => void handlePhotoUpload(e, slot.index)}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              disabled={uploadingPhoto}
-                              onClick={() => handleRemovePhoto(slot.index)}
-                              className="inline-flex min-h-[30px] items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-1.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
-                            >
-                              Remove
-                            </button>
-                            {slot.index > 0 && (
-                              <button
-                                type="button"
-                                disabled={uploadingPhoto}
-                                onClick={() => handleMakeCover(slot.index)}
-                                className="col-span-2 inline-flex min-h-[28px] items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-1.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
-                              >
-                                <Star className="h-3 w-3" />
-                                <span>Make Cover</span>
-                              </button>
+                            {useDesktopCameraModal ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={uploadingPhoto}
+                                  onClick={() => setCameraModalSlot(slot.index)}
+                                  className="inline-flex min-h-[30px] items-center justify-center gap-1 rounded-lg bg-stone-900 px-1.5 py-1 text-[11px] font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
+                                >
+                                  <Camera className="h-3 w-3" />
+                                  <span>Snap</span>
+                                </button>
+                                <label
+                                  className={`inline-flex min-h-[30px] items-center justify-center rounded-lg border border-stone-200 bg-stone-50 px-1.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100 ${
+                                    uploadingPhoto ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+                                  }`}
+                                >
+                                  <span>File</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={uploadingPhoto}
+                                    className="hidden"
+                                    onChange={(e) => void handlePhotoUpload(e, slot.index)}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={uploadingPhoto}
+                                  onClick={() => handleRemovePhoto(slot.index)}
+                                  className={`${
+                                    slot.index > 0 ? 'col-span-1' : 'col-span-2'
+                                  } inline-flex min-h-[28px] items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-1.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50`}
+                                >
+                                  Remove
+                                </button>
+                                {slot.index > 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={uploadingPhoto}
+                                    onClick={() => handleMakeCover(slot.index)}
+                                    className="inline-flex min-h-[28px] items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-1.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                                  >
+                                    <Star className="h-3 w-3" />
+                                    <span>Cover</span>
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <label
+                                  className={`inline-flex min-h-[30px] items-center justify-center rounded-lg border border-stone-200 bg-stone-50 px-1.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100 ${
+                                    uploadingPhoto ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+                                  }`}
+                                >
+                                  <span>Replace</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={uploadingPhoto}
+                                    className="hidden"
+                                    onChange={(e) => void handlePhotoUpload(e, slot.index)}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={uploadingPhoto}
+                                  onClick={() => handleRemovePhoto(slot.index)}
+                                  className="inline-flex min-h-[30px] items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-1.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                                >
+                                  Remove
+                                </button>
+                                {slot.index > 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={uploadingPhoto}
+                                    onClick={() => handleMakeCover(slot.index)}
+                                    className="col-span-2 inline-flex min-h-[28px] items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-1.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                                  >
+                                    <Star className="h-3 w-3" />
+                                    <span>Swap to Cover</span>
+                                  </button>
+                                )}
+                              </>
                             )}
                           </div>
                         </div>
@@ -1465,51 +1731,67 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
 
                     return (
                       <div
-                        key={slot.index}
-                        className={`flex flex-col justify-between rounded-xl border-2 border-dashed p-2.5 text-center ${
+                        key={slot.field}
+                        className={`flex flex-col justify-between overflow-hidden rounded-xl border-2 border-dashed text-center ${
                           isNextEmpty
                             ? 'border-emerald-500 bg-emerald-50/35'
                             : 'border-stone-200 bg-stone-50/60'
                         }`}
                       >
-                        <div className="space-y-0.5 py-1">
+                        <div className="space-y-0.5 px-2.5 pt-3 pb-1">
                           <div className="text-[11px] font-bold text-stone-800">
-                            Photo {slot.number} of {MAX_PHOTOS}
+                            Slot {slot.number} of {MAX_PHOTOS}
                           </div>
                           <div className="text-xs font-semibold text-emerald-900">{slot.role}</div>
-                          <div className="text-[10px] text-stone-500">{slot.tip}</div>
+                          <div className="text-[10px] text-stone-500">
+                            {isSlotBusy ? 'Compressing photo...' : slot.tip}
+                          </div>
                         </div>
 
-                        <div className="mt-2 grid grid-cols-2 gap-1.5">
-                          <label
-                            className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg bg-stone-900 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-stone-800 ${
-                              uploadingPhoto ? 'pointer-events-none opacity-50' : 'cursor-pointer'
-                            }`}
-                          >
-                            <Camera className="h-3 w-3" />
-                            <span>Snap</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              capture="environment"
+                        {renderPhotoSlotConflict(slot)}
+
+                        <div className="mt-2 grid grid-cols-2 gap-1.5 p-2.5 pt-1">
+                          {useDesktopCameraModal ? (
+                            <button
+                              type="button"
                               disabled={uploadingPhoto}
-                              className="hidden"
-                              onChange={(e) => void handlePhotoUpload(e)}
-                            />
-                          </label>
+                              onClick={() => setCameraModalSlot(slot.index)}
+                              className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg bg-stone-900 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
+                            >
+                              <Camera className="h-3 w-3" />
+                              <span>Snap</span>
+                            </button>
+                          ) : (
+                            <label
+                              className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg bg-stone-900 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-stone-800 ${
+                                uploadingPhoto ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+                              }`}
+                            >
+                              <Camera className="h-3 w-3" />
+                              <span>Snap</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                disabled={uploadingPhoto}
+                                className="hidden"
+                                onChange={(e) => void handlePhotoUpload(e, slot.index)}
+                              />
+                            </label>
+                          )}
                           <label
                             className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-100 ${
                               uploadingPhoto ? 'pointer-events-none opacity-50' : 'cursor-pointer'
                             }`}
                           >
                             <ImagePlus className="h-3 w-3" />
-                            <span>Library</span>
+                            <span>{useDesktopCameraModal ? 'File' : 'Library'}</span>
                             <input
                               type="file"
                               accept="image/*"
                               disabled={uploadingPhoto}
                               className="hidden"
-                              onChange={(e) => void handlePhotoUpload(e)}
+                              onChange={(e) => void handlePhotoUpload(e, slot.index)}
                             />
                           </label>
                         </div>
@@ -2413,6 +2695,24 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Live PC Webcam Capture Modal */}
+        {cameraModalSlot !== null && (
+          <CameraCaptureModal
+            slot={PHOTO_SLOTS[cameraModalSlot]}
+            onCapture={async (file) => {
+              const targetSlot = cameraModalSlot;
+              setCameraModalSlot(null);
+              await processPhotoFiles([file], targetSlot);
+            }}
+            onPickFileInstead={async (file) => {
+              const targetSlot = cameraModalSlot;
+              setCameraModalSlot(null);
+              await processPhotoFiles([file], targetSlot);
+            }}
+            onClose={() => setCameraModalSlot(null)}
+          />
         )}
       </div>
     </div>

@@ -43,6 +43,7 @@ import {
   DEFAULT_SETTINGS,
   EDITABLE_ITEM_FIELD_LABELS,
   MAX_PHOTOS,
+  PHOTO_SLOT_FIELDS,
   STATUS_META,
   type ActiveNavTab,
   type ClosetItem,
@@ -53,10 +54,13 @@ import {
 } from './types';
 import {
   calculatePlatformFees,
+  countFilledPhotos,
   exportItemsToCsv,
   findBundleCandidates,
   getActivePlatforms,
+  getCoverPhoto,
   getNextItemCode,
+  getPhotoSlots,
   getStepMissingFields,
   sanitizeItemPatch,
   sanitizeSettingsPatch,
@@ -99,6 +103,10 @@ const DEMO_SAMPLE_ITEM: ClosetItem = {
   estWeightOz: 11,
   photoChecks: ['front', 'back', 'brand_tag', 'care_tag'],
   photoThumbnails: [],
+  photoSlot0: '',
+  photoSlot1: '',
+  photoSlot2: '',
+  photoSlot3: '',
   notes: DEMO_DISCLAIMER_NOTE,
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
@@ -141,6 +149,7 @@ export function App() {
 
   const itemsRef = useRef<ClosetItem[]>(items);
   itemsRef.current = items;
+  const legacyPhotoItemIdsRef = useRef<Set<string>>(new Set());
   const drawerOpenRef = useRef(false);
   drawerOpenRef.current = Boolean(editingItemId || unsavedDraftItem);
   const resumeRestoredRef = useRef(false);
@@ -162,6 +171,7 @@ export function App() {
 
       if (!currentUser) {
         setItems([]);
+        legacyPhotoItemIdsRef.current = new Set();
         setSettings({ ...DEFAULT_SETTINGS, ownerId: '', updatedAt: '' });
         resumeRestoredRef.current = false;
         // Close any open drawer cleanly on sign-out so no stale account data lingers
@@ -222,9 +232,36 @@ export function App() {
       unsubItems = onSnapshot(
         itemsQuery,
         (snap) => {
+          const legacyIds = new Set<string>();
           const loaded: ClosetItem[] = snap.docs
-            .map((d) => ({ ...(d.data() as Omit<ClosetItem, 'id'>), id: d.id }))
+            .map((d) => {
+              const raw = d.data() as Partial<ClosetItem>;
+              const hasExplicitSlots =
+                raw.photoSlot0 !== undefined ||
+                raw.photoSlot1 !== undefined ||
+                raw.photoSlot2 !== undefined ||
+                raw.photoSlot3 !== undefined;
+              const slots = getPhotoSlots(raw);
+              if (
+                !hasExplicitSlots &&
+                Array.isArray(raw.photoThumbnails) &&
+                raw.photoThumbnails.length > 0
+              ) {
+                legacyIds.add(d.id);
+              }
+              return {
+                ...(raw as Omit<ClosetItem, 'id'>),
+                id: d.id,
+                photoChecks: Array.isArray(raw.photoChecks) ? raw.photoChecks : [],
+                photoThumbnails: Array.isArray(raw.photoThumbnails) ? raw.photoThumbnails : [],
+                photoSlot0: slots[0],
+                photoSlot1: slots[1],
+                photoSlot2: slots[2],
+                photoSlot3: slots[3],
+              };
+            })
             .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+          legacyPhotoItemIdsRef.current = legacyIds;
           setItems(loaded);
         },
         (err) => {
@@ -338,6 +375,10 @@ export function App() {
       estWeightOz: 0,
       photoChecks: [],
       photoThumbnails: [],
+      photoSlot0: '',
+      photoSlot1: '',
+      photoSlot2: '',
+      photoSlot3: '',
       notes: '',
       createdAt: now,
       updatedAt: now,
@@ -406,11 +447,17 @@ export function App() {
           : fullDraft.notes;
 
       const now = new Date().toISOString();
+      const slots = getPhotoSlots(fullDraft);
       const sanitized = sanitizeItemPatch({
         ...fullDraft,
         ownerId: activeUser.uid,
         itemCode: finalItemCode,
         notes: finalNotes,
+        photoThumbnails: [],
+        photoSlot0: slots[0],
+        photoSlot1: slots[1],
+        photoSlot2: slots[2],
+        photoSlot3: slots[3],
         assignedPlatform:
           fullDraft.assignedPlatform || getActivePlatforms(settings)[0] || '',
         createdAt: isDemo ? now : fullDraft.createdAt || now,
@@ -442,7 +489,11 @@ export function App() {
         packageType: sanitized.packageType ?? 'Poly Mailer',
         estWeightOz: sanitized.estWeightOz ?? 0,
         photoChecks: sanitized.photoChecks ?? [],
-        photoThumbnails: sanitized.photoThumbnails ?? [],
+        photoThumbnails: [],
+        photoSlot0: sanitized.photoSlot0 ?? '',
+        photoSlot1: sanitized.photoSlot1 ?? '',
+        photoSlot2: sanitized.photoSlot2 ?? '',
+        photoSlot3: sanitized.photoSlot3 ?? '',
         notes: sanitized.notes ?? '',
         createdAt: sanitized.createdAt || now,
         updatedAt: now,
@@ -472,6 +523,7 @@ export function App() {
           itemId: newId,
           itemCode: finalItemCode,
           notes: docData.notes,
+          updatedAt: now,
         };
       } catch (err) {
         try {
@@ -505,12 +557,37 @@ export function App() {
       delete cleanPatch.createdAt;
       delete cleanPatch.id;
 
-      const now = new Date().toISOString();
+      // Atomic one-time migration for older items that only had photoThumbnails[]:
+      // populate all 4 fixed photoSlot0..3 fields AND clear legacy photoThumbnails so no bytes are duplicated.
+      const touchesPhotoSlot = PHOTO_SLOT_FIELDS.some((f) => f in cleanPatch);
+      if (touchesPhotoSlot && legacyPhotoItemIdsRef.current.has(itemId)) {
+        const existing = itemsRef.current.find((i) => i.id === itemId);
+        if (existing) {
+          const existingSlots = getPhotoSlots(existing);
+          PHOTO_SLOT_FIELDS.forEach((f, idx) => {
+            if (!(f in cleanPatch)) {
+              cleanPatch[f] = existingSlots[idx];
+            }
+          });
+          cleanPatch.photoThumbnails = [];
+        }
+      }
+
+      // Strictly monotonic updatedAt so slight PC/iPhone clock skew never looks older than previous server state
+      const prevUpdatedAt = itemsRef.current.find((i) => i.id === itemId)?.updatedAt || '';
+      const prevMs = prevUpdatedAt ? Date.parse(prevUpdatedAt) : NaN;
+      const nowMs = Number.isFinite(prevMs) ? Math.max(Date.now(), prevMs + 1) : Date.now();
+      const now = new Date(nowMs).toISOString();
+
       try {
         await updateDoc(doc(db, 'closetItems', itemId), {
           ...cleanPatch,
           updatedAt: now,
         });
+
+        if (touchesPhotoSlot) {
+          legacyPhotoItemIdsRef.current.delete(itemId);
+        }
 
         setDoc(
           doc(db, 'closetSettings', activeUser.uid),
@@ -522,7 +599,7 @@ export function App() {
           { merge: true }
         ).catch(() => {});
 
-        return { ok: true, itemId };
+        return { ok: true, itemId, updatedAt: now };
       } catch (err) {
         try {
           handleFirestoreError(err, OperationType.UPDATE, `closetItems/${itemId}`);
@@ -1246,7 +1323,8 @@ export function App() {
                     );
                     const missing = getStepMissingFields(it);
                     const reqMissing = missing.all.filter((m) => m.required);
-                    const photoCount = it.photoThumbnails.length;
+                    const photoCount = countFilledPhotos(it);
+                    const coverPhoto = getCoverPhoto(it);
 
                     const initialOpenStep: 1 | 2 | 3 =
                       isSold || it.status === 'listed' || it.status === 'listing_ready'
@@ -1269,9 +1347,9 @@ export function App() {
                         }`}
                       >
                         <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100 flex items-center justify-center">
-                          {it.photoThumbnails[0] ? (
+                          {coverPhoto ? (
                             <img
-                              src={it.photoThumbnails[0]}
+                              src={coverPhoto}
                               alt={it.itemCode}
                               className={`h-full w-full object-cover ${isSold ? 'grayscale-[30%]' : ''}`}
                             />

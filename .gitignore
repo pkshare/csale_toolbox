@@ -257,4 +257,5 @@ desktop.ini
 # --- Node / Web app build artifacts ---
 node_modules/
 dist/
-
+# Track web app source helpers under src/lib/ (overrides Python lib/ rule above)
+!src/lib/
