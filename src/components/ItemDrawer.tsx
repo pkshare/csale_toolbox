@@ -15,6 +15,7 @@ import {
   ExternalLink,
   ImagePlus,
   LogIn,
+  Puzzle,
   RefreshCw,
   Ruler,
   Share,
@@ -67,6 +68,11 @@ import {
 import { analyzeItemWithGemini } from '../lib/geminiClient';
 import { getFriendlyErrorMessage, getStandaloneSignInUrl } from '../firebase';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { PoshmarkExtensionCard } from './PoshmarkExtensionCard';
+import {
+  sendItemToPoshmarkExtension,
+  subscribeExtensionDetected,
+} from '../lib/poshmarkExtension';
 
 function isMobileCameraDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -199,9 +205,17 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   const [cameraModalSlot, setCameraModalSlot] = useState<0 | 1 | 2 | 3 | null>(null);
   const useDesktopCameraModal = useMemo(() => !isMobileCameraDevice(), []);
   const supportsPhotoShare = useMemo(() => canShareImageFiles(), []);
+  const [extensionVersion, setExtensionVersion] = useState<string>('');
+  const [sendingToPoshmark, setSendingToPoshmark] = useState(false);
   const [exportingPhotos, setExportingPhotos] = useState(false);
   const [photoExportNotice, setPhotoExportNotice] = useState('');
   const [photoNotice, setPhotoNotice] = useState('');
+
+  useEffect(() => {
+    return subscribeExtensionDetected((ver) => {
+      setExtensionVersion(ver);
+    });
+  }, []);
   const [showPhotoChecklist, setShowPhotoChecklist] = useState<boolean>(
     () => initialDraft.photoChecks.length < 4
   );
@@ -933,6 +947,28 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       setPhotoExportNotice(`Saved ${filename} to your Downloads.`);
     } else {
       setErrorMsg('Could not download that photo right now.');
+    }
+  };
+
+  const handleSendToPoshmarkExtension = async () => {
+    if (sendingToPoshmark) return;
+    setSendingToPoshmark(true);
+    setPhotoExportNotice('');
+    setErrorMsg('');
+    try {
+      const res = await sendItemToPoshmarkExtension(draftRef.current);
+      if (res.ok) {
+        setPhotoExportNotice(
+          'Sent to Poshmark! On the new Poshmark tab, click "Fill Photos & Text Into Poshmark", choose your dropdowns + Original Price, and click List yourself.'
+        );
+      } else {
+        setErrorMsg(
+          res.error ||
+            'Could not send to the Poshmark Chrome Helper. Refresh this tab and try again.'
+        );
+      }
+    } finally {
+      setSendingToPoshmark(false);
     }
   };
 
@@ -2481,6 +2517,48 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
                   <span>All listing details checked — ready to copy &amp; paste!</span>
                 </div>
+              )}
+
+              {/* PC 1-Click Poshmark Chrome Helper Banner (when posting to Poshmark on PC/Mac) */}
+              {useDesktopCameraModal && selectedPlatform.toLowerCase().includes('poshmark') && (
+                extensionVersion ? (
+                  <div className="rounded-2xl border-2 border-emerald-700/80 bg-emerald-50/70 p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                          <Puzzle className="h-4 w-4 text-emerald-700" />
+                          <span>Fastest PC Option · Poshmark Chrome Helper Ready</span>
+                        </div>
+                        <p className="text-xs text-emerald-900">
+                          Sends your {filledPhotoEntries.length} photo
+                          {filledPhotoEntries.length === 1 ? '' : 's'}, title, description, brand,
+                          and asking price straight into Poshmark.com—then lets you review and click{' '}
+                          <strong>List</strong> yourself.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sendingToPoshmark}
+                        onClick={() => void handleSendToPoshmarkExtension()}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-emerald-900 disabled:opacity-50"
+                      >
+                        <Puzzle className="h-4 w-4" />
+                        <span>
+                          {sendingToPoshmark
+                            ? 'Opening Poshmark...'
+                            : 'Send Photos & Text to Poshmark →'}
+                        </span>
+                      </button>
+                    </div>
+                    {photoExportNotice && photoExportNotice.startsWith('Sent to Poshmark') && (
+                      <div className="rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-medium text-emerald-950">
+                        ✓ {photoExportNotice}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <PoshmarkExtensionCard usesPoshmark compact />
+                )
               )}
 
               {/* 1. Photos to Upload to Poshmark / eBay / Selling App */}

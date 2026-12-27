@@ -32,7 +32,7 @@ app.use(
     index: false,
     maxAge: '1h',
     setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.html')) {
+      if (filePath.endsWith('.html') || filePath.endsWith('.zip')) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       }
     },

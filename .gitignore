@@ -259,3 +259,6 @@ node_modules/
 dist/
 # Track web app source helpers under src/lib/ (overrides Python lib/ rule above)
 !src/lib/
+# Track downloadable Chrome helper zips under public/downloads/ (overrides Python downloads/ rule above)
+!public/downloads/
+

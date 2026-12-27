@@ -20,6 +20,7 @@ import {
 } from '../lib/resaleHelpers';
 import { recommendPlatformsWithGemini } from '../lib/geminiClient';
 import { getFriendlyErrorMessage, getStandaloneSignInUrl } from '../firebase';
+import { PoshmarkExtensionCard } from './PoshmarkExtensionCard';
 
 type SettingsFieldKey =
   | 'primaryPlatform'
@@ -539,6 +540,14 @@ export const PlatformsPanel: React.FC<PlatformsPanelProps> = ({
           </div>
         </section>
       )}
+
+      {/* Optional PC Chrome Helper Setup (1-Click Poshmark Photos & Text Fill) */}
+      <PoshmarkExtensionCard
+        usesPoshmark={
+          activeList.length === 0 ||
+          activeList.some((p) => p.toLowerCase().includes('poshmark'))
+        }
+      />
 
       {/* Collapsible 6-Platform Comparison Disclosure */}
       <section className="rounded-2xl border border-stone-200 bg-stone-50/70 p-4 space-y-3">
