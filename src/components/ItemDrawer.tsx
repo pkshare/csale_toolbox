@@ -11,11 +11,13 @@ import {
   ChevronUp,
   CloudOff,
   Copy,
+  Download,
   ExternalLink,
   ImagePlus,
   LogIn,
   RefreshCw,
   Ruler,
+  Share,
   Sparkles,
   Star,
   Trash2,
@@ -45,15 +47,21 @@ import {
   buildAutoTitle,
   buildItemPrompt,
   calculatePlatformFees,
+  canShareImageFiles,
   compressImageToDataUrl,
   copyToClipboard,
   countFilledPhotos,
   deepEqual,
+  downloadAllItemPhotos,
+  downloadSinglePhoto,
   getActivePlatforms,
+  getFilledPhotoEntries,
   getMeasurementHints,
   getPhotoSlots,
+  getPlatformCreateUrl,
   getPlatformTitleLimit,
   getStepMissingFields,
+  shareItemPhotos,
   validateThumbnailsBudget,
 } from '../lib/resaleHelpers';
 import { analyzeItemWithGemini } from '../lib/geminiClient';
@@ -190,6 +198,9 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   const uploadingPhoto = uploadingSlot !== null;
   const [cameraModalSlot, setCameraModalSlot] = useState<0 | 1 | 2 | 3 | null>(null);
   const useDesktopCameraModal = useMemo(() => !isMobileCameraDevice(), []);
+  const supportsPhotoShare = useMemo(() => canShareImageFiles(), []);
+  const [exportingPhotos, setExportingPhotos] = useState(false);
+  const [photoExportNotice, setPhotoExportNotice] = useState('');
   const [photoNotice, setPhotoNotice] = useState('');
   const [showPhotoChecklist, setShowPhotoChecklist] = useState<boolean>(
     () => initialDraft.photoChecks.length < 4
@@ -854,11 +865,13 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
 
   const selectedPlatform = draft.assignedPlatform || activePlatforms[0] || 'Poshmark';
   const platformInfo = CANDIDATE_PLATFORMS.find((p) => p.name === selectedPlatform);
+  const platformCreateUrl = getPlatformCreateUrl(selectedPlatform);
   const titleLimit = getPlatformTitleLimit(selectedPlatform);
   const feeMath = calculatePlatformFees(selectedPlatform, draft.targetPrice || 0);
   const floorMath = calculatePlatformFees(selectedPlatform, draft.floorPrice || 0);
   const measurementHints = getMeasurementHints(draft.category);
   const stepMissing = useMemo(() => getStepMissingFields(draft), [draft]);
+  const filledPhotoEntries = useMemo(() => getFilledPhotoEntries(draft), [draft]);
   const floorExceedsTarget =
     draft.floorPrice > 0 && draft.targetPrice > 0 && draft.floorPrice > draft.targetPrice;
 
@@ -871,6 +884,55 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       window.setTimeout(() => setCopiedKey(''), 2000);
     } else {
       setErrorMsg('Could not copy automatically — please select and copy the text.');
+    }
+  };
+
+  // Step 3 Photo Handoff Helpers (PC Downloads + iPhone Share Sheet -> Save Images)
+  const handleDownloadAllPhotos = async () => {
+    if (exportingPhotos || filledPhotoEntries.length === 0) return;
+    setExportingPhotos(true);
+    setPhotoExportNotice('');
+    setErrorMsg('');
+    try {
+      const count = await downloadAllItemPhotos(draftRef.current);
+      if (count > 0) {
+        setPhotoExportNotice(
+          `Downloaded ${count} photo${count === 1 ? '' : 's'} to your Downloads folder (${filledPhotoEntries[0]?.filename}${count > 1 ? ' …' : ''}). Drag them straight onto ${selectedPlatform}!`
+        );
+      } else {
+        setErrorMsg('Could not download photos — try tapping Save on an individual photo below.');
+      }
+    } finally {
+      setExportingPhotos(false);
+    }
+  };
+
+  const handleSharePhotos = async () => {
+    if (exportingPhotos || filledPhotoEntries.length === 0) return;
+    setExportingPhotos(true);
+    setPhotoExportNotice('');
+    setErrorMsg('');
+    try {
+      const res = await shareItemPhotos(draftRef.current);
+      if (res.ok) {
+        setPhotoExportNotice(
+          `Ready! Tap "Save ${filledPhotoEntries.length} Image${filledPhotoEntries.length === 1 ? '' : 's'}" to drop them at the top of your Photos library for ${selectedPlatform}.`
+        );
+      } else if (!res.cancelled && res.message) {
+        setPhotoExportNotice(res.message);
+      }
+    } finally {
+      setExportingPhotos(false);
+    }
+  };
+
+  const handleDownloadOnePhoto = (dataUrl: string, filename: string) => {
+    setErrorMsg('');
+    const ok = downloadSinglePhoto(dataUrl, filename);
+    if (ok) {
+      setPhotoExportNotice(`Saved ${filename} to your Downloads.`);
+    } else {
+      setErrorMsg('Could not download that photo right now.');
     }
   };
 
@@ -1571,9 +1633,10 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                       {remainingPhotoSlots} remaining)
                     </h3>
                     <p className="mt-0.5 text-xs text-stone-500">
-                      Each slot stays fixed in place—removing or replacing one photo never moves
-                      your other photos. Keep full-resolution originals in your iPhone Photos app
-                      for uploading to Poshmark/eBay.
+                      Each slot stays fixed in place and syncs at sharp listing quality (~1080px),
+                      so you can download or save them straight to {selectedPlatform} on Step 3.
+                      Want 5–16 shots? Snap them in your iPhone Camera app first and add your top 4
+                      via Library.
                     </p>
                   </div>
 
@@ -2420,11 +2483,148 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                 </div>
               )}
 
+              {/* 1. Photos to Upload to Poshmark / eBay / Selling App */}
+              <div className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-stone-950">
+                      1. Photos to Upload to {selectedPlatform} ({filledPhotoEntries.length} ready)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      {!useDesktopCameraModal && supportsPhotoShare
+                        ? `Tap "Save / Share to iPhone" → choose "Save Images" so they sit at the top of your iPhone Photos, then pick them in the ${selectedPlatform} app.`
+                        : `Click "Download All Photos" to save them into your Downloads folder, then open ${selectedPlatform} and drag them straight onto your listing.`}
+                    </p>
+                  </div>
+
+                  {platformCreateUrl && (
+                    <a
+                      href={platformCreateUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-950 hover:bg-emerald-100"
+                    >
+                      <span>Open {selectedPlatform}</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+
+                {filledPhotoEntries.length > 0 ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!useDesktopCameraModal && supportsPhotoShare ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={exportingPhotos}
+                            onClick={() => void handleSharePhotos()}
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                          >
+                            <Share className="h-4 w-4" />
+                            <span>
+                              {exportingPhotos
+                                ? 'Preparing...'
+                                : `Save / Share ${filledPhotoEntries.length} Photo${filledPhotoEntries.length === 1 ? '' : 's'} to iPhone`}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exportingPhotos}
+                            onClick={() => void handleDownloadAllPhotos()}
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download Files</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            disabled={exportingPhotos}
+                            onClick={() => void handleDownloadAllPhotos()}
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                          >
+                            <Download className="h-4 w-4" />
+                            <span>
+                              {exportingPhotos
+                                ? 'Downloading...'
+                                : `Download All ${filledPhotoEntries.length} Photo${filledPhotoEntries.length === 1 ? '' : 's'}`}
+                            </span>
+                          </button>
+                          {supportsPhotoShare && (
+                            <button
+                              type="button"
+                              disabled={exportingPhotos}
+                              onClick={() => void handleSharePhotos()}
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                            >
+                              <Share className="h-3.5 w-3.5" />
+                              <span>Share</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {photoExportNotice && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-950">
+                        ✓ {photoExportNotice}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {filledPhotoEntries.map((entry) => (
+                        <div
+                          key={entry.slotIndex}
+                          className="overflow-hidden rounded-xl border border-stone-200 bg-stone-50"
+                        >
+                          <div className="relative aspect-square bg-stone-100">
+                            <img
+                              src={entry.dataUrl}
+                              alt={`${draft.itemCode} ${entry.label}`}
+                              className="h-full w-full object-cover"
+                            />
+                            <span className="absolute left-1.5 top-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              {entry.label}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadOnePhoto(entry.dataUrl, entry.filename)}
+                            className="flex w-full items-center justify-center gap-1 border-t border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>Save JPG</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-3 py-2.5 text-xs text-stone-600">
+                    <span>
+                      No photos synced in this item yet—you can add up to 4 on Step 1, or pick
+                      photos directly from your iPhone Photos when posting.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      className="shrink-0 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                    >
+                      Add Photos on Step 1
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Ready-to-Paste Listing Text Card */}
               <div className="rounded-2xl border border-stone-200 bg-white p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-stone-950">
-                      Ready-to-Paste Card ({selectedPlatform})
+                      2. Copy &amp; Paste Into {selectedPlatform}
                     </h3>
                     <p className="text-xs text-stone-500">
                       {platformInfo?.appTip ||
