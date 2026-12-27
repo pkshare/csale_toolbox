@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "Closet Sale Toolbox — Poshmark Helper",
+  "version": "1.0.0",
+  "description": "1-click helper to send your synced photos, title, description, brand, and price from Closet Sale Toolbox into Poshmark's Create Listing page. Never auto-posts.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://csale-toolbox.cloud.run/*",
+    "https://csale-toolbox-748351794864.us-east1.run.app/*",
+    "https://csale-toolbox-enkpwgsmwa-ue.a.run.app/*",
+    "https://poshmark.com/*",
+    "https://*.poshmark.com/*",
+    "http://localhost/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Closet Sale Toolbox — Poshmark Helper",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://csale-toolbox.cloud.run/*",
+        "https://csale-toolbox-748351794864.us-east1.run.app/*",
+        "https://csale-toolbox-enkpwgsmwa-ue.a.run.app/*",
+        "http://localhost/*"
+      ],
+      "js": ["toolbox-bridge.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://poshmark.com/*",
+        "https://*.poshmark.com/*"
+      ],
+      "js": ["poshmark-filler.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
