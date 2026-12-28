@@ -1393,7 +1393,8 @@ export function App() {
                           {/* Exact Missing-Requirement Badge or Clear Status Action */}
                           <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 text-xs">
                             <span className="font-medium text-stone-500">
-                              {it.assignedPlatform || 'No platform'}
+                              {[it.assignedPlatform, it.crossListPlatform].filter(Boolean).join(' + ') ||
+                                'No platform'}
                             </span>
 
                             {isSold ? (
