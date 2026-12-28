@@ -95,9 +95,9 @@ const SECTIONS: GuideSection[] = [
           },
           {
             caption:
-              'On your PC, you get a roomy closet dashboard to compare prices, spot smart bundles, download a spreadsheet CSV, and even install our optional 1-click Poshmark Chrome Helper from the Platforms tab to send photos and text straight into Poshmark.com.',
+              'On your PC, you get a roomy closet dashboard to compare prices, spot smart bundles, download a spreadsheet CSV, and install our optional 1-click Poshmark & Vinted Chrome Helpers from the Platforms tab to send photos and text straight into your listing pages.',
             spoken:
-              'On your computer, you get a roomy closet dashboard to compare prices, spot smart bundles, download a spreadsheet, and even install our optional one-click Poshmark Chrome Helper from the Platforms tab to send photos and text straight into Poshmark dot com.',
+              'On your computer, you get a roomy closet dashboard to compare prices, spot smart bundles, download a spreadsheet, and install our optional one-click Poshmark and Vinted Chrome Helpers from the Platforms tab to send photos and text straight into your listing pages.',
           },
           {
             caption:

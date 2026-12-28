@@ -21,6 +21,7 @@ import {
 import { recommendPlatformsWithGemini } from '../lib/geminiClient';
 import { getFriendlyErrorMessage, getStandaloneSignInUrl } from '../firebase';
 import { PoshmarkExtensionCard } from './PoshmarkExtensionCard';
+import { VintedExtensionCard } from './VintedExtensionCard';
 
 type SettingsFieldKey =
   | 'primaryPlatform'
@@ -541,12 +542,15 @@ export const PlatformsPanel: React.FC<PlatformsPanelProps> = ({
         </section>
       )}
 
-      {/* Optional PC Chrome Helper Setup (1-Click Poshmark Photos & Text Fill) */}
+      {/* Optional PC Chrome Helpers (1-Click Poshmark & Vinted Photos + Text Fill) */}
       <PoshmarkExtensionCard
         usesPoshmark={
           activeList.length === 0 ||
           activeList.some((p) => p.toLowerCase().includes('poshmark'))
         }
+      />
+      <VintedExtensionCard
+        usesVinted={activeList.some((p) => p.toLowerCase().includes('vinted'))}
       />
 
       {/* Collapsible 6-Platform Comparison Disclosure */}

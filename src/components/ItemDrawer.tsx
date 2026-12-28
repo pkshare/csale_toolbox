@@ -69,10 +69,15 @@ import { analyzeItemWithGemini } from '../lib/geminiClient';
 import { getFriendlyErrorMessage, getStandaloneSignInUrl } from '../firebase';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { PoshmarkExtensionCard } from './PoshmarkExtensionCard';
+import { VintedExtensionCard } from './VintedExtensionCard';
 import {
   sendItemToPoshmarkExtension,
   subscribeExtensionDetected,
 } from '../lib/poshmarkExtension';
+import {
+  sendItemToVintedExtension,
+  subscribeVintedExtensionDetected,
+} from '../lib/vintedExtension';
 
 function isMobileCameraDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -190,6 +195,11 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
     };
   });
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
+  const [step3Target, setStep3Target] = useState<'primary' | 'crosslist'>(() =>
+    initialDraft.status === 'listed' && initialDraft.crossListPlatform.trim()
+      ? 'crosslist'
+      : 'primary'
+  );
   const [saveState, setSaveState] = useState<SaveState>(() =>
     isSignedIn ? 'saved' : 'signed_out'
   );
@@ -207,14 +217,23 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   const supportsPhotoShare = useMemo(() => canShareImageFiles(), []);
   const [extensionVersion, setExtensionVersion] = useState<string>('');
   const [sendingToPoshmark, setSendingToPoshmark] = useState(false);
+  const [vintedExtensionVersion, setVintedExtensionVersion] = useState<string>('');
+  const [sendingToVinted, setSendingToVinted] = useState(false);
   const [exportingPhotos, setExportingPhotos] = useState(false);
   const [photoExportNotice, setPhotoExportNotice] = useState('');
   const [photoNotice, setPhotoNotice] = useState('');
 
   useEffect(() => {
-    return subscribeExtensionDetected((ver) => {
+    const unsubPosh = subscribeExtensionDetected((ver) => {
       setExtensionVersion(ver);
     });
+    const unsubVinted = subscribeVintedExtensionDetected((ver) => {
+      setVintedExtensionVersion(ver);
+    });
+    return () => {
+      unsubPosh();
+      unsubVinted();
+    };
   }, []);
   const [showPhotoChecklist, setShowPhotoChecklist] = useState<boolean>(
     () => initialDraft.photoChecks.length < 4
@@ -878,9 +897,14 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
   }, [baseChoices, draft.assignedPlatform, draft.crossListPlatform]);
 
   const selectedPlatform = draft.assignedPlatform || activePlatforms[0] || 'Poshmark';
-  const platformInfo = CANDIDATE_PLATFORMS.find((p) => p.name === selectedPlatform);
-  const platformCreateUrl = getPlatformCreateUrl(selectedPlatform);
-  const titleLimit = getPlatformTitleLimit(selectedPlatform);
+  const hasCrossList = Boolean(draft.crossListPlatform.trim());
+  const effectiveStep3Target: 'primary' | 'crosslist' =
+    step3Target === 'crosslist' && hasCrossList ? 'crosslist' : 'primary';
+  const postingPlatform =
+    effectiveStep3Target === 'crosslist' ? draft.crossListPlatform.trim() : selectedPlatform;
+  const platformInfo = CANDIDATE_PLATFORMS.find((p) => p.name === postingPlatform);
+  const platformCreateUrl = getPlatformCreateUrl(postingPlatform);
+  const titleLimit = getPlatformTitleLimit(postingPlatform);
   const feeMath = calculatePlatformFees(selectedPlatform, draft.targetPrice || 0);
   const floorMath = calculatePlatformFees(selectedPlatform, draft.floorPrice || 0);
   const measurementHints = getMeasurementHints(draft.category);
@@ -911,7 +935,7 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       const count = await downloadAllItemPhotos(draftRef.current);
       if (count > 0) {
         setPhotoExportNotice(
-          `Downloaded ${count} photo${count === 1 ? '' : 's'} to your Downloads folder (${filledPhotoEntries[0]?.filename}${count > 1 ? ' …' : ''}). Drag them straight onto ${selectedPlatform}!`
+          `Downloaded ${count} photo${count === 1 ? '' : 's'} to your Downloads folder (${filledPhotoEntries[0]?.filename}${count > 1 ? ' …' : ''}). Drag them straight onto ${postingPlatform}!`
         );
       } else {
         setErrorMsg('Could not download photos — try tapping Save on an individual photo below.');
@@ -930,7 +954,7 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       const res = await shareItemPhotos(draftRef.current);
       if (res.ok) {
         setPhotoExportNotice(
-          `Ready! Tap "Save ${filledPhotoEntries.length} Image${filledPhotoEntries.length === 1 ? '' : 's'}" to drop them at the top of your Photos library for ${selectedPlatform}.`
+          `Ready! Tap "Save ${filledPhotoEntries.length} Image${filledPhotoEntries.length === 1 ? '' : 's'}" to drop them at the top of your Photos library for ${postingPlatform}.`
         );
       } else if (!res.cancelled && res.message) {
         setPhotoExportNotice(res.message);
@@ -969,6 +993,28 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
       }
     } finally {
       setSendingToPoshmark(false);
+    }
+  };
+
+  const handleSendToVintedExtension = async () => {
+    if (sendingToVinted) return;
+    setSendingToVinted(true);
+    setPhotoExportNotice('');
+    setErrorMsg('');
+    try {
+      const res = await sendItemToVintedExtension(draftRef.current);
+      if (res.ok) {
+        setPhotoExportNotice(
+          'Sent to Vinted! On the new Vinted tab, click "Fill Photos & Text Into Vinted", choose your Category / Brand / Size / Condition / Parcel Size, and click Upload yourself.'
+        );
+      } else {
+        setErrorMsg(
+          res.error ||
+            'Could not send to the Vinted Chrome Helper. Refresh this tab and try again.'
+        );
+      }
+    } finally {
+      setSendingToVinted(false);
     }
   };
 
@@ -2262,9 +2308,15 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                       <select
                         ref={setFieldRef('crossListPlatform')}
                         value={draft.crossListPlatform}
-                        onChange={(e) =>
-                          updateFields({ crossListPlatform: e.target.value }, 'immediate')
-                        }
+                        onChange={(e) => {
+                          const nextCross = e.target.value;
+                          updateFields({ crossListPlatform: nextCross }, 'immediate');
+                          if (nextCross && draftRef.current.status === 'listed') {
+                            setStep3Target('crosslist');
+                          } else if (!nextCross) {
+                            setStep3Target('primary');
+                          }
+                        }}
                         className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
                         <option value="">None (keep life simple!)</option>
@@ -2278,6 +2330,19 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                         })}
                       </select>
                     </label>
+                    {draft.crossListPlatform && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStep3Target('crosslist');
+                          setStep(3);
+                        }}
+                        className="mt-1 inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-900 hover:bg-teal-100"
+                      >
+                        <span>Go Post on {draft.crossListPlatform}</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2519,8 +2584,57 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                 </div>
               )}
 
+              {/* Step 3 Platform Switcher when Cross-List is enabled (e.g. Primary: Poshmark + Cross-List: Vinted) */}
+              {hasCrossList && (
+                <div className="rounded-2xl border border-stone-200 bg-white p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-stone-800">
+                      Choose which platform you&apos;re posting to right now:
+                    </span>
+                    <span className="text-[11px] text-stone-500">
+                      Switch anytime — both stay saved
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStep3Target('primary')}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                        effectiveStep3Target === 'primary'
+                          ? 'bg-emerald-800 text-white shadow-xs'
+                          : 'border border-stone-300 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                      }`}
+                    >
+                      <span>Primary · {selectedPlatform}</span>
+                      {draft.status === 'listed' && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                            effectiveStep3Target === 'primary'
+                              ? 'bg-white/20 text-white'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          Listed ✓
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStep3Target('crosslist')}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                        effectiveStep3Target === 'crosslist'
+                          ? 'bg-teal-700 text-white shadow-xs'
+                          : 'border border-teal-300 bg-teal-50/70 text-teal-950 hover:bg-teal-100'
+                      }`}
+                    >
+                      <span>Cross-List · {draft.crossListPlatform}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* PC 1-Click Poshmark Chrome Helper Banner (when posting to Poshmark on PC/Mac) */}
-              {useDesktopCameraModal && selectedPlatform.toLowerCase().includes('poshmark') && (
+              {useDesktopCameraModal && postingPlatform.toLowerCase().includes('poshmark') && (
                 extensionVersion ? (
                   <div className="rounded-2xl border-2 border-emerald-700/80 bg-emerald-50/70 p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2561,17 +2675,59 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                 )
               )}
 
-              {/* 1. Photos to Upload to Poshmark / eBay / Selling App */}
+              {/* PC 1-Click Vinted Chrome Helper Banner (when posting to Vinted on PC/Mac) */}
+              {useDesktopCameraModal && postingPlatform.toLowerCase().includes('vinted') && (
+                vintedExtensionVersion ? (
+                  <div className="rounded-2xl border-2 border-teal-700/80 bg-teal-50/70 p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-950">
+                          <Puzzle className="h-4 w-4 text-teal-700" />
+                          <span>Fastest PC Option · Vinted Chrome Helper Ready</span>
+                        </div>
+                        <p className="text-xs text-teal-900">
+                          Sends your {filledPhotoEntries.length} photo
+                          {filledPhotoEntries.length === 1 ? '' : 's'}, title, description, and
+                          asking price straight into Vinted—then lets you pick your dropdowns and
+                          click <strong>Upload</strong> yourself.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sendingToVinted}
+                        onClick={() => void handleSendToVintedExtension()}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-teal-800 disabled:opacity-50"
+                      >
+                        <Puzzle className="h-4 w-4" />
+                        <span>
+                          {sendingToVinted
+                            ? 'Opening Vinted...'
+                            : 'Send Photos & Text to Vinted →'}
+                        </span>
+                      </button>
+                    </div>
+                    {photoExportNotice && photoExportNotice.startsWith('Sent to Vinted') && (
+                      <div className="rounded-xl border border-teal-300 bg-white px-3 py-2 text-xs font-medium text-teal-950">
+                        ✓ {photoExportNotice}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <VintedExtensionCard usesVinted compact />
+                )
+              )}
+
+              {/* 1. Photos to Upload to Poshmark / Vinted / eBay / Selling App */}
               <div className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-stone-950">
-                      1. Photos to Upload to {selectedPlatform} ({filledPhotoEntries.length} ready)
+                      1. Photos to Upload to {postingPlatform} ({filledPhotoEntries.length} ready)
                     </h3>
                     <p className="mt-0.5 text-xs text-stone-500">
                       {!useDesktopCameraModal && supportsPhotoShare
-                        ? `Tap "Save / Share to iPhone" → choose "Save Images" so they sit at the top of your iPhone Photos, then pick them in the ${selectedPlatform} app.`
-                        : `Click "Download All Photos" to save them into your Downloads folder, then open ${selectedPlatform} and drag them straight onto your listing.`}
+                        ? `Tap "Save / Share to iPhone" → choose "Save Images" so they sit at the top of your iPhone Photos, then pick them in the ${postingPlatform} app.`
+                        : `Click "Download All Photos" to save them into your Downloads folder, then open ${postingPlatform} and drag them straight onto your listing.`}
                     </p>
                   </div>
 
@@ -2582,7 +2738,7 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                       rel="noopener noreferrer"
                       className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-950 hover:bg-emerald-100"
                     >
-                      <span>Open {selectedPlatform}</span>
+                      <span>Open {postingPlatform}</span>
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
                   )}
@@ -2702,7 +2858,7 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-stone-950">
-                      2. Copy &amp; Paste Into {selectedPlatform}
+                      2. Copy &amp; Paste Into {postingPlatform}
                     </h3>
                     <p className="text-xs text-stone-500">
                       {platformInfo?.appTip ||
@@ -2826,11 +2982,24 @@ export const ItemDrawer: React.FC<ItemDrawerProps> = ({
                   />
                 </div>
 
-                <p className="border-t border-stone-100 pt-3 text-xs text-stone-500">
-                  Nothing ever posts automatically — once you paste and tap Post in{' '}
-                  <strong>{selectedPlatform}</strong>, tap{' '}
-                  <strong>Mark Listed Live ✓</strong> below!
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 text-xs text-stone-500">
+                  <span>
+                    Nothing ever posts automatically — once you paste and post in{' '}
+                    <strong>{postingPlatform}</strong>,{' '}
+                    {draft.status === 'listed'
+                      ? 'your listing is tracked as live!'
+                      : 'tap Mark Listed Live ✓ below!'}
+                  </span>
+                  {!hasCrossList && (
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="font-semibold text-teal-800 underline hover:text-teal-950"
+                    >
+                      + Add Cross-List Platform (Step 2)
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
